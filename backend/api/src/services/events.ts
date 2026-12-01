@@ -31,7 +31,9 @@ export type EventStream =
   | 'switch'
   | 'reconciliation'
   /** Corridor network: posture, counterparties, settlement batches, treasury, safeguarding. */
-  | 'network';
+  | 'network'
+  /** The platform checking itself: sweeps, findings and automatic repairs. */
+  | 'self_check';
 
 export interface EventRow {
   seq: number;
