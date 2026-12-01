@@ -50,8 +50,14 @@ and message helpers and never load a page.
 | Node floor is a patch version, not just a supported line (22.23.4 / 24.22.1 / 26.12.1); `engines.node` matches the constant; every Dockerfile builds on a supported line | `runtime.test.ts` |
 | `scripts/deploy.sh` builds with `--pull`, so an upstream security release reaches production on the next deploy | `runtime.test.ts` |
 | zod ≥ 4.6.7, body-parser ≥ 2.4.0, nodemailer ≥ 10.2.1, react-router(-dom) ≥ 7.18.5 — in the lockfile **and** in every manifest that declares it | **`locked.test.ts`** |
-| No production dependency with a high-or-worse advisory | `npm audit --omit=dev --audit-level=high` in CI |
+| No production dependency with **any** advisory, at any severity | `npm audit --omit=dev --audit-level=high` in CI is the gate; verified clean at every severity on 1 December 2026 |
 | The built API survives 34 adversarial probes — IDOR, maker-checker self-approval, double-spend races, idempotency replay, SSRF, path traversal, forged processor callbacks, brute force — and the ledger still reconciles afterwards | **`adversarial` job in CI** — boots the built API on a throwaway database and fails the build on any failed probe; previously run by hand once, against a build that no longer exists |
+
+The build toolchain is a separate question from the production tree, and a weaker one. CI gates on
+`--omit=dev`, so a vulnerable test runner or bundler does not fail the build — deliberately, because dev churn
+would otherwise block every release. That is a real gap: a compromised build tool is a path into the artifact that
+gets deployed. On 1 December 2026 the non-breaking fixes were applied, taking the whole tree from 17 advisories to
+3. The three that remain are recorded under what is not verified, below, rather than left for somebody to rediscover.
 
 The dependency floors are not redundant with `npm audit`. The audit gate gives way at `--audit-level=high`, and the
 nodemailer advisories are *moderate* — a downgrade into their range would pass CI silently. The declared range is
@@ -154,6 +160,13 @@ These are recorded so the gap is visible rather than assumed closed. Detail and 
   safe to run against a live platform — configuration and code shape, read-only. The 34 adversarial traffic probes
   register accounts and move test money, so they belong against a scratch database. Neither replaces an external
   test against a reachable environment, which remains blocked on H-1.
+- **Three advisories remain in the build toolchain, all requiring a major upgrade of the test runner.**
+  `tinypool` prototype pollution leading to remote code execution, `@vitest/mocker` path traversal, and the
+  `vitest` entry that carries both. The only fix npm offers is `vitest@5`, a major jump from 3.2.7 across 75 test
+  files — a migration, not a patch, and not something to attempt in the same change as a security fix. The
+  practical exposure is narrow: exploiting any of the three needs control of the test configuration or fixtures on
+  the machine running the suite, and anybody who has that already has code execution in CI. It is recorded here
+  because "low exposure" is a judgement somebody should be able to disagree with, not a reason to stop mentioning it.
 - **No standing test applies migrations to a populated database.** Every suite builds from `:memory:`, so a
   migration that breaks only on existing data — a `NOT NULL` column with no default, a unique index that existing
   rows violate — passes CI and fails on the VPS. Migration 046 was checked by hand against a populated
