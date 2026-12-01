@@ -159,3 +159,61 @@ enforcing it is now a failing test.
 - **Residual risk** None known. Cycle cost measured at 282 ms cold / 126 ms warm against a year of synthetic data
   (49,200 page-view rows, 200,000 events, 8,000 tickets) on an in-memory database — a scale check, not a VPS
   prediction.
+
+## LA-012 · The website's image compiled a database driver it never uses
+
+- **Severity** P2 (high, build integrity) · **Blocker** Yes, while red · **Area** container images / CI · **Status** FIXED, not yet confirmed in CI
+- **Steps** Push any commit; watch the `docker (frontend/web/Dockerfile, web)` job.
+- **Expected** The website is a static bundle; its image needs React, Vite and the shared packages.
+- **Actual (before)** `npm install --workspaces --include-workspace-root` installed *every* workspace, so the
+  website's image installed the API's `better-sqlite3`. That module downloads a prebuilt binary and, when the
+  download fails, compiles from source with `node-gyp`. `node:22-alpine` carries no Python, so the fallback failed
+  and took the whole image with it: `Could not find any Python installation to use`.
+- **Root cause** Two independent faults, and the first is the one that matters. (1) Three images installed all eight
+  workspaces regardless of what each builds, so a failure in any workspace's dependencies could break any image.
+  (2) The one image that genuinely needs the native module had no toolchain for its documented fallback path.
+- **Timeline** Green at 08:33 on 2026-12-01, red at 08:47. The commit between them changed only the dev toolchain
+  (`typescript-eslint`, `vite`, `concurrently` and five transitive packages); a full lockfile diff shows
+  `better-sqlite3`, `prebuild-install`, `node-abi`, `detect-libc`, `tar-fs` and `bindings` all unchanged. The
+  `docker` job sets no `cache-from`/`cache-to`, so buildx has no cross-run cache and every run builds from scratch
+  — a stale cached layer cannot explain it either. What is left is a transient failure fetching the prebuilt
+  binary, in a build step that had no business running at all.
+- **Impact** A red build. While it was red the `adversarial` probe job and the `npm audit` gate stopped vouching for
+  anything that followed, which is the real cost: the controls added this week only protect commits that run them.
+- **Fix** The two consoles install only the workspaces they build (`shared/*` plus their own), so neither touches a
+  native module again. The API image keeps every workspace — see LA-013 for why it must — and gains
+  `apk add --no-cache python3 make g++` in its build stage so the fallback works rather than failing. That stage is
+  discarded at the second `FROM`, so none of it reaches the published image.
+- **Also fixed here** The API's runtime stage copies `node_modules` wholesale, so TypeScript, vitest, eslint,
+  prettier, knip, playwright-core, tsx and Vite were all shipping to production. A second
+  `npm install --omit=dev --workspaces --include-workspace-root` after the build drops them before the copy.
+- **Verification** Docker is not available in this container, so each image's `RUN` sequence was replayed directly
+  against the real manifests and sources: website 263 packages and a built `dist` with no `better-sqlite3` in the
+  tree; console 242 packages, same; API installed, built, pruned to production, and then booted on
+  `NODE_ENV=production` and served `/api/health` with the native binary and every runtime dependency intact. The
+  one line that could not be exercised here is `apk add` itself, which needs an Alpine image — CI proves that.
+- **Residual risk** The images still run `npm install` rather than `npm ci`, so they resolve dependencies afresh
+  instead of installing the audited lockfile. Nothing in this change alters that, and it is the remaining reason a
+  build can differ from what `verify` checked. `react`, `react-dom` and `react-router-dom` also stay in the API's
+  production tree: they belong to the consoles' workspaces, which the root manifest declares, so npm never treats
+  them as removable. They are inert — nothing in the API requires them — but they are present.
+
+## LA-013 · A shared package compiles React without declaring the types it needs
+
+- **Severity** P3 (medium, latent) · **Blocker** No · **Area** shared packages · **Status** OPEN, documented
+- **Steps** Install the workspaces an API-only build needs (`shared/*` plus `backend/api`) and run
+  `npm run build:shared`.
+- **Expected** The shared packages build from their own declared dependencies.
+- **Actual** `@bitripay/charts` fails: `src/react.tsx(68,26): error TS7026: JSX element implicitly has type 'any'
+  because no interface 'JSX.IntrinsicElements' exists` — twenty-odd times.
+- **Root cause** `shared/charts/package.json` declares `react` as a peer dependency and has no `devDependencies` at
+  all, so the `@types/react` it compiles against arrives only by hoisting from `frontend/web` and `frontend/admin`.
+  Any install that leaves the consoles out cannot build it.
+- **Impact** None today: every build in the repository installs the consoles too. It is recorded because it was
+  found while narrowing the API image's install in LA-012, and it is the reason that narrowing was reverted — the
+  API image installs all eight workspaces to get a type package that one of its own dependencies should declare.
+- **Proposed fix** Add `@types/react` to `shared/charts` as a devDependency, matching the version the consoles
+  declare. Not done here: it changes `package.json` and the lockfile, which is wider than the red build needed, and
+  a lockfile change is what preceded LA-012.
+- **Residual risk** Until it is declared, the API image carries the two consoles' build toolchains through its build
+  stage. The `--omit=dev` pass keeps them out of the published image.
