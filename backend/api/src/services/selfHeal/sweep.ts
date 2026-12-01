@@ -11,7 +11,7 @@
 import { getDb } from '../../db';
 import { uuid, now } from '../../lib/ids';
 import { recordEvent } from '../events';
-import { DETECTORS, detectorById, type Detector } from './detectors';
+import { DETECTORS, SourceUnavailable, detectorById, type Detector } from './detectors';
 import { applyFix, getRemediationPolicy, type AttemptedFix } from './remediation';
 import { fingerprintOf, markAutoFixed, recordFinding, resolveMissing, type Finding, type IssueRow } from './issues';
 
@@ -20,6 +20,8 @@ export interface SweepResult {
   trigger: string;
   detectorsRun: string[];
   detectorsFailed: { detector: string; error: string }[];
+  /** Checks that cannot apply to this deployment — not a fault, but they resolve nothing either. */
+  detectorsSkipped: { detector: string; reason: string }[];
   found: number;
   opened: number;
   fixes: AttemptedFix[];
@@ -41,6 +43,7 @@ export function runSweep(opts: { trigger?: string; fix?: boolean; only?: string[
 
   const ran: string[] = [];
   const failed: { detector: string; error: string }[] = [];
+  const skipped: { detector: string; reason: string }[] = [];
   const findings: Finding[] = [];
   const seen = new Set<string>();
 
@@ -54,7 +57,10 @@ export function runSweep(opts: { trigger?: string; fix?: boolean; only?: string[
         seen.add(fingerprintOf(finding));
       }
     } catch (err) {
-      failed.push({ detector: d.id, error: (err as Error).message });
+      // A source check on a compiled build cannot answer, and says so. It is not added to `ran`, so it still
+      // resolves nothing — silence must never read as health — but it is not a fault to be chased either.
+      if (err instanceof SourceUnavailable) skipped.push({ detector: d.id, reason: (err as Error).message });
+      else failed.push({ detector: d.id, error: (err as Error).message });
     }
   }
 
@@ -116,9 +122,21 @@ export function runSweep(opts: { trigger?: string; fix?: boolean; only?: string[
 
   const finishedAt = now();
   db.prepare(
-    `INSERT INTO platform_sweeps (id, started_at, finished_at, detectors_run, detectors_failed, found, fixed, resolved, trigger, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, startedAt, finishedAt, JSON.stringify(ran), JSON.stringify(failed), findings.length, fixes.filter((x) => x.ok && x.changed > 0).length, resolved, trigger, finishedAt);
+    `INSERT INTO platform_sweeps (id, started_at, finished_at, detectors_run, detectors_failed, found, fixed, resolved, trigger, created_at, detectors_skipped)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    startedAt,
+    finishedAt,
+    JSON.stringify(ran),
+    JSON.stringify(failed),
+    findings.length,
+    fixes.filter((x) => x.ok && x.changed > 0).length,
+    resolved,
+    trigger,
+    finishedAt,
+    JSON.stringify(skipped),
+  );
 
   recordEvent(
     'self_check',
@@ -134,7 +152,7 @@ export function runSweep(opts: { trigger?: string; fix?: boolean; only?: string[
     },
   );
 
-  return { id, trigger, detectorsRun: ran, detectorsFailed: failed, found: findings.length, opened, fixes, resolved, worstOpen, startedAt, finishedAt };
+  return { id, trigger, detectorsRun: ran, detectorsFailed: failed, detectorsSkipped: skipped, found: findings.length, opened, fixes, resolved, worstOpen, startedAt, finishedAt };
 }
 
 export interface SweepRow {
@@ -143,6 +161,7 @@ export interface SweepRow {
   finished_at: string | null;
   detectors_run: string;
   detectors_failed: string;
+  detectors_skipped: string;
   found: number;
   fixed: number;
   resolved: number;
@@ -164,6 +183,8 @@ export function selfHealStatus(): {
   lastSweepAt: string | null;
   staleHours: number | null;
   detectorsFailing: string[];
+  /** Checks that cannot apply to this deployment, with the reason — a deployed build ships no source to read. */
+  detectorsSkipped: { detector: string; reason: string }[];
   detectors: { id: string; area: string; describe: string; fixer: string | null }[];
 } {
   const last = listSweeps(1)[0];
@@ -172,6 +193,7 @@ export function selfHealStatus(): {
     lastSweepAt,
     staleHours: lastSweepAt ? Math.round(((Date.now() - Date.parse(lastSweepAt)) / 3_600_000) * 10) / 10 : null,
     detectorsFailing: last ? (JSON.parse(last.detectors_failed) as { detector: string }[]).map((x) => x.detector) : [],
+    detectorsSkipped: last ? (JSON.parse(last.detectors_skipped || '[]') as { detector: string; reason: string }[]) : [],
     detectors: DETECTORS.map((d) => ({ id: d.id, area: d.area, describe: d.describe, fixer: d.fixer })),
   };
 }

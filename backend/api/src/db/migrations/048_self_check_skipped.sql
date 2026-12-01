@@ -1,0 +1,11 @@
+-- A self-check that cannot apply to this deployment is not a self-check that failed.
+--
+-- Three of the detectors read the server source: module switches with no reader, SQL that interpolates a value, and
+-- /api routes with no guard. A deployed build ships compiled output only, so on production they cannot answer — and
+-- the first version of this engine recorded that as three permanent high-severity issues on every deployment.
+-- Permanent findings nobody can clear are how a register stops being read, which defeats the point of having one.
+--
+-- So skipped is recorded separately from failed. A skipped detector still may not resolve its own issues — that rule
+-- is what stops silence being read as health — but it does not raise one either. The console shows what was skipped
+-- and why, and those three checks stay enforced on every commit by the test suite, where the source is present.
+ALTER TABLE platform_sweeps ADD COLUMN detectors_skipped TEXT NOT NULL DEFAULT '[]';

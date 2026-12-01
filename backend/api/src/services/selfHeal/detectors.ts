@@ -33,6 +33,23 @@ export interface Detector {
 
 const SRC = path.resolve(__dirname, '../..');
 
+/**
+ * A source check cannot run on a build that ships no source, and must say so rather than guess.
+ *
+ * This was found by running the sweep against the compiled build: `dist/` contains no `.ts` files, so the walk
+ * returned nothing. `modules.unenforced` then reported **every** module flag as unenforced, and the SQL and route
+ * checks reported a clean platform — a security check silently passing because it could not find the code it is
+ * meant to read. That is precisely the failure this whole engine exists to surface, so these checks now refuse to
+ * produce a verdict instead of producing a false one. The refusal arrives as a `selfheal.detector_failed` issue,
+ * which is visible, honest, and true.
+ *
+ * These three remain enforced on every commit by the test suite, where the source genuinely is present.
+ */
+export class SourceUnavailable extends Error {}
+
+/** Below this, the tree is not a source tree. The server has hundreds of modules; a handful means we are in `dist`. */
+const MIN_SOURCE_FILES = 50;
+
 /** Walk the server source once per sweep. Tests are excluded: a reader in a test proves nothing about production. */
 function serverSources(): { file: string; text: string }[] {
   const out: { file: string; text: string }[] = [];
@@ -44,7 +61,11 @@ function serverSources(): { file: string; text: string }[] {
       } else if (e.name.endsWith('.ts')) out.push({ file: path.relative(SRC, p), text: fs.readFileSync(p, 'utf8') });
     }
   };
-  walk(SRC);
+  if (fs.existsSync(SRC)) walk(SRC);
+  if (out.length < MIN_SOURCE_FILES)
+    throw new SourceUnavailable(
+      `this check reads the server source and found ${out.length} file(s) under ${SRC}; a deployed build ships compiled output only, so it cannot answer here. It is enforced on every commit by the test suite instead.`,
+    );
   return out;
 }
 
@@ -248,7 +269,8 @@ const routeDetector: Detector = {
   fixer: null,
   run: () => {
     const appFile = path.join(SRC, 'app.ts');
-    if (!fs.existsSync(appFile)) return [];
+    if (!fs.existsSync(appFile))
+      throw new SourceUnavailable(`this check reads ${appFile}, which a deployed build does not ship, so it cannot answer here. It is enforced on every commit by the test suite instead.`);
     const app = fs.readFileSync(appFile, 'utf8');
     const imports = new Map<string, string>();
     for (const m of app.matchAll(/import\s*\{([^}]+)\}\s*from\s*'(\.[^']+)'/g)) for (const name of m[1].split(',').map((s) => s.trim().split(' as ').pop()!.trim())) imports.set(name, m[2]);

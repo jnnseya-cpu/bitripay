@@ -22,6 +22,7 @@ import { renewSubscriptions } from './services/assist/addon';
 import { expireIntents } from './services/intents';
 import * as intents from './services/intents';
 import { runGuardian } from './services/guardian';
+import { runSweep } from './services/selfHeal/sweep';
 import { processDueDeliveries } from './services/webhooks';
 import { syncCheckoutSessions } from './services/gateway';
 import { dispatchOutbox, recoverUncertainEmissions, expirePayments as expireSwitchPayments } from './services/switch/payments';
@@ -51,6 +52,7 @@ let lastCoverageDay = '';
 let lastRegistryAlert = 0;
 const dispatcherOwner = `node:${process.pid}:${Math.random().toString(36).slice(2, 8)}`;
 let lastGuardian = 0;
+let lastSelfCheck = 0;
 let lastAgentDay = '';
 let lastContentDay = '';
 let lastRiskDay = '';
@@ -140,6 +142,25 @@ export function startJobs() {
         lastGuardian = Date.now();
         const g = runGuardian();
         if (!g.ok) console.error(`[guardian] ${g.findings.length} finding(s)${g.halted ? ' — platform HALTED' : ''}`);
+      }
+      // The platform looks at itself every six hours: ledger invariants, controls that report a state they do not
+      // hold, security posture, and the housekeeping it may repair on its own. Guardian above still owns the
+      // decision to halt; this records, repairs what is safe, and leaves everything else where somebody sees it.
+      if (Date.now() - lastSelfCheck > 6 * 3600_000) {
+        lastSelfCheck = Date.now();
+        try {
+          const sweep = runSweep({ trigger: 'schedule' });
+          if (sweep.found || sweep.resolved)
+            console.log(
+              `[self-check] ${sweep.found} finding(s), ${sweep.opened} new, ${sweep.fixes.filter((x) => x.ok && x.changed > 0).length} repaired, ${sweep.resolved} resolved` +
+                (sweep.worstOpen ? ` — worst open: ${sweep.worstOpen}` : ''),
+            );
+          for (const d of sweep.detectorsFailed) console.error(`[self-check] detector ${d.detector} failed: ${d.error}`);
+        } catch (err) {
+          // The thing that watches for faults must not become one: a sweep that throws is logged and the platform
+          // carries on, and the next sweep records the failure as an issue of its own.
+          console.error(`[self-check] sweep failed: ${(err as Error).message}`);
+        }
       }
       // FX engine tools: alerts every minute, sweep rules hourly, forwards daily; merchant billing collects what is due.
       const fxAlerts = checkFxAlerts();

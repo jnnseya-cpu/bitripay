@@ -15,6 +15,7 @@ import { Analytics } from './pages/Analytics';
 import { Corridors } from './pages/Corridors';
 import { Network } from './pages/Network';
 import { Trend } from './pages/Trend';
+import { SelfCheck } from './pages/SelfCheck';
 import { Emoney } from './pages/Emoney';
 import { Seo } from './pages/Seo';
 import { Agents } from './pages/Agents';
@@ -130,6 +131,14 @@ export function App() {
           element={
             <P>
               <Trend />
+            </P>
+          }
+        />
+        <Route
+          path="/self-check"
+          element={
+            <P>
+              <SelfCheck />
             </P>
           }
         />

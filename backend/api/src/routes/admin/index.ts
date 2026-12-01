@@ -55,6 +55,7 @@ import { adminWhatsAppRouter } from './whatsapp';
 import { adminSupervisionRouter } from './supervision';
 import { adminNetworkRouter } from './network';
 import { adminTrendRouter } from './trend';
+import { adminSelfCheckRouter } from './selfCheck';
 import { closeAccount, closureBlockers } from '../../services/accountClosure';
 import { isPictureKind, removePicture } from '../../services/pictures';
 import { assertPricingAboveFloor } from '../../services/assist/gateway';
@@ -199,6 +200,7 @@ adminRouter.use('/channels/whatsapp', adminWhatsAppRouter);
 adminRouter.use('/supervision', adminSupervisionRouter);
 adminRouter.use('/network', adminNetworkRouter);
 adminRouter.use('/trend', adminTrendRouter);
+adminRouter.use('/self-check', adminSelfCheckRouter);
 
 // ---------------- Dashboard ----------------
 adminRouter.get('/stats', requirePermission('reports'), (_req, res) => {

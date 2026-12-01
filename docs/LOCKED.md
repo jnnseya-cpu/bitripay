@@ -68,6 +68,22 @@ checked as well as the lockfile, because a lockfile can be regenerated: a fix th
 | The suite does not rot with the calendar: no test or service window gives a different answer because of today's date | **`npm run test:clock -w @bitripay/api`** with `CLOCK_FORWARD_DAYS` — run it before trusting a green suite after a quiet period |
 | Formatting and lint are uniform | `npm run format:check`, `npm run lint` in CI |
 
+## The platform checking itself
+
+| Invariant | Guard |
+| --- | --- |
+| An issue is closed only by a detector that actually ran; a detector that threw never clears its own findings | **`self_check.test.ts`** — the failure mode this whole design exists to avoid |
+| A detector that fails to run is itself a high-severity issue | `self_check.test.ts` — otherwise a control that stopped working presents as a clean platform |
+| A check that cannot apply to this deployment is recorded as skipped rather than failed, raises no issue, and still resolves nothing | `self_check.test.ts` — the three source checks cannot run on a deployed build; permanent unclearable findings are how a register stops being read |
+| An automatic repair may never touch the ledger, a wallet, a transaction, a user, an API key, a setting, a module flag, an approved claim or brief, the audit log, or the session revocation list | **`self_check.test.ts`** — a fixer is registered against each of those tables in turn and each registration is refused |
+| Automatic schema change is limited to `CREATE INDEX IF NOT EXISTS` | `self_check.test.ts` — `DROP`, `DELETE`, `ALTER` and a non-idempotent `CREATE INDEX` are all refused |
+| Repair can be switched off without switching detection off | `self_check.test.ts` |
+| A repair is `auto_fixed`, never `resolved`, until a later sweep confirms it held | `self_check.test.ts` |
+| One fault seen many times is one issue with an occurrence count, and a fault that returns opens a new issue marked as a regression | `self_check.test.ts` |
+| A reporting sweep cannot halt the platform as a side effect of recording a ledger finding | `self_check.test.ts` — that decision stays with guardian's hourly job |
+| Accepting a fault, or changing the repair policy, needs `security` and PIN step-up and records who did it | `self_check.test.ts` |
+| Issue history is append-only | migration 047 plus `self_check.test.ts` |
+
 ## Growth and the agents
 
 | Invariant | Guard |
@@ -130,7 +146,13 @@ These are recorded so the gap is visible rather than assumed closed. Detail and 
 - The novice value test — a first-time user reaching the core promise unaided on a phone — is **not tested**.
 - Real payment-provider webhook signatures, idempotency and pending-state behaviour: sandbox credentials needed.
 - Accessibility (WCAG 2.2 AA) and the cross-browser/device matrix.
-- Both administrator accounts still have no second factor; one has no PIN.
+- Both administrator accounts still have no second factor; one has no PIN. The self-check register now reports this
+  continuously as two high-severity issues rather than leaving it in a document, but it still needs a person: nothing
+  in the code can enrol somebody's second factor.
+- **No part of this platform is penetration-tested by a person.** The self-check detectors are the subset that is
+  safe to run against a live platform — configuration and code shape, read-only. The 34 adversarial traffic probes
+  register accounts and move test money, so they belong against a scratch database. Neither replaces an external
+  test against a reachable environment, which remains blocked on H-1.
 - **No standing test applies migrations to a populated database.** Every suite builds from `:memory:`, so a
   migration that breaks only on existing data — a `NOT NULL` column with no default, a unique index that existing
   rows violate — passes CI and fails on the VPS. Migration 046 was checked by hand against a populated
