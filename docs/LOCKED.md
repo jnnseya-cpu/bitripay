@@ -51,6 +51,7 @@ and message helpers and never load a page.
 | `scripts/deploy.sh` builds with `--pull`, so an upstream security release reaches production on the next deploy | `runtime.test.ts` |
 | zod ≥ 4.6.7, body-parser ≥ 2.4.0, nodemailer ≥ 10.2.1 — in the lockfile **and** in the declared range | **`locked.test.ts`** |
 | No production dependency with a high-or-worse advisory | `npm audit --omit=dev --audit-level=high` in CI |
+| The built API survives 34 adversarial probes — IDOR, maker-checker self-approval, double-spend races, idempotency replay, SSRF, path traversal, forged processor callbacks, brute force — and the ledger still reconciles afterwards | **`adversarial` job in CI** — boots the built API on a throwaway database and fails the build on any failed probe; previously run by hand once, against a build that no longer exists |
 
 The dependency floors are not redundant with `npm audit`. The audit gate gives way at `--audit-level=high`, and the
 nodemailer advisories are *moderate* — a downgrade into their range would pass CI silently. The declared range is

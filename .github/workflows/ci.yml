@@ -22,6 +22,66 @@ jobs:
           (cd frontend/mobile && npm ci && npm run typecheck)
           (cd frontend/payout-device && npm ci && npm run typecheck && npm test)
 
+  # Attack the build on every commit, rather than when somebody remembers to.
+  #
+  # `scripts/launch-audit.mjs` fires 34 adversarial probes at a running API: forged processor callbacks, IDOR
+  # attempts against another party's payment request and transaction, a maker approving their own proposal, twenty
+  # parallel transfers racing for a balance that fits three, idempotency replay with a different body, SSRF at the
+  # metadata endpoint and at localhost, a `javascript:` success URL, script tags through blog Markdown, path
+  # traversal, brute force, and account closure. It registers accounts and moves test money, so it runs against a
+  # throwaway SQLite database on the runner and must never be pointed at production.
+  #
+  # The probes were previously run by hand once, against a build that no longer exists. Verification nobody repeats
+  # is a claim about the past, which is why this job exists.
+  adversarial:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:shared
+      - run: npm run build -w @bitripay/api
+      - name: boot the built API and attack it
+        env:
+          PORT: '4321'
+          NODE_ENV: development
+          API_URL: http://127.0.0.1:4321
+          ADMIN_EMAIL: admin@bitripay.local
+          DATABASE_PATH: ${{ runner.temp }}/adversarial.sqlite
+          AUDIT_OUT: ${{ runner.temp }}/launch-audit-probes.json
+        run: |
+          set -euo pipefail
+          # Generated here and never leaving this step: nothing downstream needs them, so they cross no boundary.
+          JWT_SECRET="$(openssl rand -hex 32)"
+          APP_SECRET="$(openssl rand -hex 32)"
+          ADMIN_PASSWORD="$(openssl rand -base64 18)Aa1!"
+          export JWT_SECRET APP_SECRET ADMIN_PASSWORD
+          node backend/api/dist/index.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          API_PID=$!
+          trap 'kill $API_PID 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -sf "$API_URL/api/health" >/dev/null && break
+            sleep 1
+          done
+          curl -sf "$API_URL/api/health" >/dev/null || {
+            echo '::error title=API did not start::see the uploaded log'
+            tail -40 "$RUNNER_TEMP/api.log"
+            exit 1
+          }
+          node scripts/launch-audit.mjs
+      - name: upload the probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-probes
+          path: |
+            ${{ runner.temp }}/launch-audit-probes.json
+            ${{ runner.temp }}/api.log
+          if-no-files-found: warn
+
   codeql:
     runs-on: ubuntu-latest
     permissions:

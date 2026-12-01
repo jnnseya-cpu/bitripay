@@ -149,10 +149,8 @@ Stated so the gaps are visible rather than assumed closed.
   statement, or a corridor priced the wrong way round. Those need tests, review and a reader.
 - **The SQL check is a shape check, not a proof.** It cannot see a tainted value that arrived through three function
   calls. It closes the obvious shapes and says so.
-- **It does not test running traffic.** The 34 adversarial probes in `scripts/launch-audit.mjs` — forged webhooks,
-  IDOR attempts, double-spend races, brute force, SSRF, path traversal — register accounts and move test money, so
-  they belong against a scratch database and are **not** safe to run continuously against production. The detectors
-  here are deliberately the subset that is safe to run on a live platform: configuration and code shape, read-only.
+- **It does not test running traffic.** The detectors here are deliberately the subset that is safe to run on a
+  live platform: configuration and code shape, read-only. Traffic is attacked in CI instead — see below.
 - **Penetration testing by a person is not replaced by any of this.** An external test against a reachable
   environment remains an open item in `launch-audit/human-actions.md`.
 - **It cannot enrol a second factor, rotate a secret, or decide a policy.** The three findings it reports today on a
@@ -160,7 +158,44 @@ Stated so the gaps are visible rather than assumed closed.
 
 ---
 
-## 6. Tests
+## 6. The build is attacked on every commit
+
+The detectors above are read-only by design, which leaves a gap: nothing was firing real traffic at the platform.
+The 34 adversarial probes in `scripts/launch-audit.mjs` had been run **by hand, once, against a build that no longer
+exists** — verification nobody repeats is a claim about the past.
+
+They now run as a CI job on every commit. The job builds the API, boots it against a throwaway SQLite database on
+the runner with secrets generated inside the step, fires all 34 probes, uploads the evidence as an artifact, and
+**fails the build if any probe fails** — confirmed by running the probes against a port with nothing listening and
+watching the exit code come back 1.
+
+What gets fired at it:
+
+| Area | Probes |
+| --- | --- |
+| Authorisation | Admin routes without a session, IDOR against another party's payment request and transaction, a maker approving their own proposal |
+| Money | Invalid amounts, below-minimum, insufficient funds, wrong PIN, idempotency replay with a different body, and twenty parallel transfers racing for a balance that fits three |
+| Injection and traversal | Script tags through blog Markdown, path traversal in four shapes, a `javascript:` success URL |
+| Forgery | An unsigned processor callback |
+| SSRF | Webhook endpoints pointed at localhost, the cloud metadata address, and `127.0.0.1` |
+| Abuse | Brute force on login, rate limits on the public site |
+| Privacy | Account closure: wrong password refused, token and login dead afterwards |
+| Integrity | The ledger reconciles and the hash chain verifies *after* every probe above has run |
+
+It registers accounts and moves test money, so it runs against a throwaway database on the runner and must never be
+pointed at production — that constraint is why these are not among the continuous detectors.
+
+**Where each thing runs:**
+
+| | Production, every 6h | CI, every commit |
+| --- | --- | --- |
+| Ledger invariants, secrets, administrator MFA, index plans, stale rows | yes | yes |
+| Module switches, SQL shape, route guards (source checks) | no — skipped, with the reason | yes |
+| 34 adversarial traffic probes | no — they move test money | yes |
+
+---
+
+## 7. Tests
 
 `backend/api/src/tests/self_check.test.ts`, 31 cases. The ones that matter most do not break an invariant and watch a
 detector notice — they try to make the engine lie, and confirm it will not:
