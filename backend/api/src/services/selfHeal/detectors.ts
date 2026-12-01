@@ -15,7 +15,7 @@ import path from 'node:path';
 import { getDb } from '../../db';
 import { config, assertProductionSecrets } from '../../config';
 import { DEFAULT_MODULES, type ModuleFlags } from '../modules';
-import { runGuardian } from '../guardian';
+import { parseJson } from '../../lib/json';
 import type { Finding, Severity } from './issues';
 
 export interface Detector {
@@ -84,22 +84,66 @@ const f = (detector: string, area: string, severity: Severity, key: string, titl
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Guardian's ledger invariants, recorded as issues.
+ * Guardian's ledger invariants, read rather than re-run.
  *
- * Run with `haltOnFailure: false` deliberately. Guardian's own hourly job owns the decision to stop the platform;
- * a reporting sweep must not be able to halt money movement as a side effect of writing a row, or nobody will dare
- * run it. If there is something here to halt for, guardian halts on its own schedule — and the critical severity
- * means an administrator is told either way.
+ * The first version called `runGuardian()` here. That was duplicated work on the most expensive query in the
+ * platform: a reconciliation is three full scans of every ledger entry — measured at **510 ms over 200,000 entries**
+ * and growing linearly forever — and guardian already does it hourly and stores the result. Running a second one
+ * every six hours bought no information and added a synchronous half-second to a table that only grows.
+ *
+ * Reading the stored check instead makes room for the question nothing else was asking: **has guardian run at
+ * all?** A ledger integrity check that has quietly stopped is the same failure as a detector that has quietly
+ * stopped, and far more serious. Silence is not health here either, so a stale or missing check is itself critical.
  */
+export const GUARDIAN_MAX_AGE_HOURS = 3;
+
 const ledgerDetector: Detector = {
   id: 'ledger.guardian',
   area: 'money',
-  describe: 'Ledger invariants: balanced postings, wallet balances that match their lines, no captured intent without a posting',
+  describe: 'Guardian has run recently, and its ledger invariants hold: balanced postings, wallet balances that match their lines, every captured intent posted',
   fixer: null,
   run: () => {
-    const result = runGuardian({ haltOnFailure: false });
-    return result.findings.map((x) =>
-      f('ledger.guardian', 'money', 'critical', `${x.kind}:${x.ref}`, `Ledger: ${x.kind.replace(/_/g, ' ')}`, x.detail, { kind: x.kind, ref: x.ref, guardianCheck: result.id }),
+    const db = getDb();
+    const row = db.prepare('SELECT id, ok, findings, halted, created_at FROM guardian_checks ORDER BY created_at DESC LIMIT 1').get() as
+      { id: string; ok: number; findings: string; halted: number; created_at: string } | undefined;
+    // An unchecked ledger with nothing in it has nothing that could be wrong. Reporting a critical on a freshly
+    // installed platform would be true and useless, and the severity has to mean something to be read at all.
+    const entries = db.prepare('SELECT COUNT(*) c FROM ledger_entries').pluck().get() as number;
+    if (!row)
+      return entries === 0
+        ? []
+        : [
+            f(
+              'ledger.guardian',
+              'money',
+              'critical',
+              'never_run',
+              'The ledger has never been checked',
+              `There are ${entries} ledger entries and guardian has no recorded check at all, so nothing is known about whether they balance.`,
+              { entries },
+            ),
+          ];
+    const ageHours = (Date.now() - Date.parse(row.created_at)) / 3_600_000;
+    if (ageHours > GUARDIAN_MAX_AGE_HOURS && entries > 0)
+      return [
+        f(
+          'ledger.guardian',
+          'money',
+          'critical',
+          'stale',
+          'The ledger has not been checked recently',
+          `Guardian runs hourly; its last check was ${Math.round(ageHours)} hours ago. Until it runs, a clean register says nothing about the ledger.`,
+          { lastCheck: row.created_at, ageHours: Math.round(ageHours), guardianCheck: row.id },
+        ),
+      ];
+    const findings = parseJson<{ kind: string; ref: string; detail: string }[]>(row.findings, []);
+    return findings.map((x) =>
+      f('ledger.guardian', 'money', 'critical', `${x.kind}:${x.ref}`, `Ledger: ${x.kind.replace(/_/g, ' ')}`, x.detail, {
+        kind: x.kind,
+        ref: x.ref,
+        guardianCheck: row.id,
+        halted: Boolean(row.halted),
+      }),
     );
   },
 };

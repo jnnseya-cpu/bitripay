@@ -88,6 +88,12 @@ describe('locked: the security-fixed dependencies cannot drift back', () => {
     { name: 'zod', floor: '4.6.7', advisory: 'GHSA-mrhx-c7xc-m3w5 — memory exhaustion validating oversized constrained collections, in the library that validates every request' },
     { name: 'body-parser', floor: '2.4.0', advisory: 'denial of service via trailing bytes after a compressed request body, in the request path' },
     { name: 'nodemailer', floor: '10.2.1', advisory: 'addressparser bugs that can deliver mail to a domain the header does not name; this platform sends password resets' },
+    {
+      name: 'react-router-dom',
+      floor: '7.18.5',
+      advisory: 'GHSA-qhgm-jj2j-75wj prototype pollution and GHSA-mjj8-rxh9-q8f5 cross-site scripting through meta refresh attributes, in the router both consoles run on',
+    },
+    { name: 'react-router', floor: '7.18.5', advisory: 'the same three advisories; it arrives under react-router-dom and is what actually carries the fix' },
   ];
 
   const lock = JSON.parse(read('package-lock.json')) as { packages: Record<string, { version?: string }> };
@@ -105,11 +111,24 @@ describe('locked: the security-fixed dependencies cannot drift back', () => {
   it('the declared range excludes the vulnerable versions, not just the lockfile', () => {
     // A lockfile can be regenerated. If the range still admits a vulnerable version, the fix survives only until
     // somebody runs `npm install` on a clean checkout, which is not a fix.
-    const api = JSON.parse(read('backend/api/package.json')) as { dependencies: Record<string, string> };
+    //
+    // Every manifest that declares the package, not only the API's: react-router-dom is declared by both consoles,
+    // and a floor raised in one of them while the other still says `^7.6.0` is not a floor.
+    const manifests = ['backend/api/package.json', 'frontend/web/package.json', 'frontend/admin/package.json'].map((f) => ({
+      file: f,
+      json: JSON.parse(read(f)) as { dependencies?: Record<string, string> },
+    }));
     for (const { name, floor } of FLOORS) {
-      const range = api.dependencies[name];
-      if (!range) continue; // body-parser arrives through express and has no declared range here
-      expect(atLeast(range, floor), `${name} is declared "${range}", which still allows versions below ${floor}`).toBe(true);
+      let declaredAnywhere = false;
+      for (const { file, json } of manifests) {
+        const range = json.dependencies?.[name];
+        if (!range) continue; // body-parser arrives through express, react-router under react-router-dom
+        declaredAnywhere = true;
+        expect(atLeast(range, floor), `${file} declares ${name} as "${range}", which still allows versions below ${floor}`).toBe(true);
+      }
+      // Not an assertion that every floor is declared — two of them are transitive — but a note that the lockfile
+      // check above is the only guard for those.
+      if (!declaredAnywhere) expect(['body-parser', 'react-router'], `${name} is declared nowhere; is the lockfile check enough?`).toContain(name);
     }
   });
 

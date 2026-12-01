@@ -16,8 +16,9 @@ import { setupApp, adminToken } from './helpers';
 import { getDb } from '../db';
 import { uuid } from '../lib/ids';
 import { runSweep, selfHealStatus, listSweeps } from '../services/selfHeal/sweep';
+import { runGuardian } from '../services/guardian';
 import { acceptIssue, issueByFingerprint, issueSummary, issueView, listIssues, recordFinding, reopenIssue, resolveMissing, fingerprintOf, type Finding } from '../services/selfHeal/issues';
-import { DETECTORS, SourceUnavailable, detectorById, INDEXED_QUERIES, EPHEMERAL_TABLES, REVIEWED_PUBLIC_MOUNTS } from '../services/selfHeal/detectors';
+import { DETECTORS, GUARDIAN_MAX_AGE_HOURS, SourceUnavailable, detectorById, INDEXED_QUERIES, EPHEMERAL_TABLES, REVIEWED_PUBLIC_MOUNTS } from '../services/selfHeal/detectors';
 import { FIXABLE_TABLES, FORBIDDEN_TABLES, FixerRefused, applyFix, getRemediationPolicy, listFixers, registerFixer, setRemediationPolicy } from '../services/selfHeal/remediation';
 
 /** One-time codes exactly as the OTP service writes them, so the fixture cannot pass against a schema that moved. */
@@ -311,14 +312,82 @@ describe('what the detectors actually find', () => {
     }
   });
 
-  it('records the ledger invariants without being able to halt the platform itself', () => {
+  /**
+   * The ledger check reads guardian's stored result rather than running its own reconciliation — that is three full
+   * scans of every ledger entry, measured at 510 ms over 200,000 and growing forever, and guardian already does it
+   * hourly. Reading it also lets the detector ask the question nothing else was asking.
+   */
+  it('treats a ledger that has not been checked as critical, not as clean', () => {
+    const db = getDb();
     const detector = detectorById('ledger.guardian')!;
-    expect(detector.run()).toEqual([]);
-    // A reporting sweep must never stop money movement as a side effect of writing a row; guardian's own hourly
-    // job owns that decision.
-    const before = getDb().prepare('SELECT value FROM settings WHERE key = ?').pluck().get('operating_mode');
+
+    // An empty ledger that has never been checked has nothing that could be wrong, and says nothing.
+    db.prepare('DELETE FROM guardian_checks').run();
+    expect(detector.run(), 'a critical on a fresh install is true and useless').toEqual([]);
+
+    // One entry, and an unchecked ledger stops being harmless.
+    // A real wallet, because the entry has a foreign key and the test should not be able to pass against a schema
+    // that enforces less than production does.
+    const walletId = db.prepare('SELECT id FROM wallets LIMIT 1').pluck().get() as string;
+    expect(walletId, 'the seeded platform has system wallets').toBeTruthy();
+    const txId = uuid();
+    db.prepare('INSERT INTO transactions (id, reference, type, status, amount, currency, created_at) VALUES (?,?,?,?,?,?,?)').run(
+      txId,
+      `SC-${txId.slice(0, 8)}`,
+      'transfer',
+      'completed',
+      100,
+      'USD',
+      new Date().toISOString(),
+    );
+    // A balanced pair on one wallet: the transaction sums to zero and the wallet's computed balance is unchanged,
+    // so the ledger stays correct and the only thing being tested is whether it has been *checked*.
+    for (const direction of ['debit', 'credit'] as const)
+      db.prepare('INSERT INTO ledger_entries (id, transaction_id, wallet_id, direction, amount, balance_after, created_at) VALUES (?,?,?,?,?,?,?)').run(
+        uuid(),
+        txId,
+        walletId,
+        direction,
+        100,
+        0,
+        new Date().toISOString(),
+      );
+    const never = detector.run();
+    expect(never, 'no check is not a clean check').toHaveLength(1);
+    expect(never[0].severity).toBe('critical');
+    expect(never[0].key).toBe('never_run');
+
+    // Guardian ran, and found nothing.
+    runGuardian({ haltOnFailure: false });
+    expect(detector.run(), 'a fresh clean check is clean').toEqual([]);
+
+    // Guardian stopped running. Nothing else in the platform notices this.
+    db.prepare('UPDATE guardian_checks SET created_at = ?').run(new Date(Date.now() - (GUARDIAN_MAX_AGE_HOURS + 2) * 3_600_000).toISOString());
+    const stale = detector.run();
+    expect(stale).toHaveLength(1);
+    expect(stale[0].key).toBe('stale');
+    expect(stale[0].severity).toBe('critical');
+    expect(stale[0].detail).toMatch(/hours ago/);
+  });
+
+  it('surfaces what guardian found, and cannot halt the platform itself', () => {
+    const db = getDb();
+    runGuardian({ haltOnFailure: false });
+    // A finding guardian recorded, surfaced here as an issue rather than reconciled a second time.
+    db.prepare('UPDATE guardian_checks SET ok = 0, findings = ?').run(JSON.stringify([{ kind: 'wallet_mismatch', ref: 'wallet_1', detail: 'stored 100, computed 90' }]));
+    const found = detectorById('ledger.guardian')!.run();
+    expect(found).toHaveLength(1);
+    expect(found[0].severity).toBe('critical');
+    expect(found[0].detail).toContain('computed 90');
+    expect(found[0].evidence!.kind).toBe('wallet_mismatch');
+
+    // A reporting sweep must never stop money movement as a side effect of recording a row; guardian's own hourly
+    // job owns that decision, and the sweep no longer calls it at all.
+    const before = db.prepare('SELECT value FROM settings WHERE key = ?').pluck().get('operating_mode');
+    const checksBefore = db.prepare('SELECT COUNT(*) c FROM guardian_checks').pluck().get() as number;
     runSweep({ trigger: 'test' });
-    expect(getDb().prepare('SELECT value FROM settings WHERE key = ?').pluck().get('operating_mode')).toBe(before);
+    expect(db.prepare('SELECT value FROM settings WHERE key = ?').pluck().get('operating_mode')).toBe(before);
+    expect(db.prepare('SELECT COUNT(*) c FROM guardian_checks').pluck().get(), 'the sweep must not reconcile the ledger again').toBe(checksBefore);
   });
 });
 
