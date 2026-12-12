@@ -33,6 +33,7 @@
     "go-live": "npm run go-live -w @bitripay/api",
     "demo-accounts": "bash scripts/demo-accounts.sh",
     "payout-float": "bash scripts/payout-float.sh",
+    "channel-secrets": "npm run channel-secrets -w @bitripay/api",
     "deploy": "bash scripts/deploy.sh",
     "release": "bash scripts/release.sh",
     "verify": "bash scripts/verify.sh",

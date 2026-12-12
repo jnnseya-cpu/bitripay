@@ -15,6 +15,7 @@
     "go-live": "tsx src/goLive.ts",
     "demo-accounts": "tsx src/demoAccounts.ts",
     "payout-float": "tsx src/payoutFloat.ts",
+    "channel-secrets": "tsx src/channelSecrets.ts",
     "test:clock": "vitest run --config vitest.clock.config.ts"
   },
   "dependencies": {

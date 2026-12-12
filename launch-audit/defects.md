@@ -257,7 +257,8 @@ The first entry is the one that mattered. The others are mostly its ingredients.
 - **Regression test** `security_review.test.ts` — the PIN lockout, including over HTTP on `/api/transfers`;
   `channels.test.ts` — the channel refuses without the secret, with the wrong secret, and outright when none is
   configured.
-- **Operator action required** USSD and SMS will refuse all traffic until a secret is set in Console › Channels.
+- **Operator action required** USSD and SMS refuse all traffic until a secret is set, in Console › Channels or with
+  `npm run channel-secrets` on the host, which generates one per channel and prints it once (see `docs/PLATFORM.md`).
   The new `security.channel_secrets` self-check detector reports this as high severity on every sweep, so the
   console shows it rather than a customer discovering it.
 - **Residual risk** A four-digit PIN is still a four-digit PIN. The lockout makes guessing impractical; it does not

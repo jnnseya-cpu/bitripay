@@ -740,6 +740,24 @@ BitriPay works from any phone, including feature phones and browsers on 2G:
   PDF), registration. Sessions are opaque revocable cookies.
 - **Admin → USSD, SMS & Lite** – aggregator format, ceilings, webhook secrets (`X-Channel-Secret`), a phone simulator
   that drives the real menu, recent sessions and the SMS log.
+- **Both channels require a shared secret before they will accept anything.** They ship enabled, and an unset secret
+  used to mean "do not check", so a fresh installation answered either channel for anyone who could reach the port —
+  while the caller chose which phone number it claimed to be (LA-014). They now refuse every request until a secret
+  is configured, which is a switched-on channel that is silent until an operator finishes the job. Either set it in
+  Console › Channels, or run it on the host and have the secret generated there:
+
+  ```
+  npm run channel-secrets             # a generated secret for each channel that has none; printed once
+  npm run channel-secrets -- --rotate # replace the ones already set
+  npm run channel-secrets -- --ussd <value>   # a value the aggregator issued
+  npm run channel-secrets -- --show   # the callback URLs again, without changing anything
+  ```
+
+  The secret is printed once and is never readable again: the console shows only that one is set, and it is kept out
+  of the event log and the audit trail. Give it to the aggregator as the `?secret=` query parameter of the callback
+  URL, or as the `X-Channel-Secret` header where the aggregator can set headers — a header is logged by fewer things
+  than a URL. Until it is configured at both ends the channel refuses its traffic, and the
+  `security.channel_secrets` self-check detector reports it as high severity on every sweep.
 
 ### Transaction lifecycle
 
