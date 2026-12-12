@@ -28,9 +28,7 @@ describe('hardening', () => {
     // …unless the process is configured with a public https origin, which is the case this check used to miss.
     // NODE_ENV is one variable away from wrong, and while it was wrong the built-in signing key was accepted in
     // silence — and that key is published in this repository, so anyone could mint an administrator token.
-    expect(() => assertProductionSecrets({ isProduction: false, publiclyServed: true, jwtSecret: 'dev-x', appSecret: 'dev-y', admin: { password: 'Admin123!' } })).toThrow(
-      /public https origin/,
-    );
+    expect(() => assertProductionSecrets({ isProduction: false, publiclyServed: true, jwtSecret: 'dev-x', appSecret: 'dev-y', admin: { password: 'Admin123!' } })).toThrow(/public https origin/);
     expect(assertProductionSecrets({ isProduction: false, publiclyServed: true, jwtSecret: strong, appSecret: strong, admin: { password: 'Correct-Horse-Battery-9' } })).toEqual([]);
   });
 
