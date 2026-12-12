@@ -13,6 +13,7 @@ import { notify } from './notifications';
 import { onUserRegistered } from './referrals';
 import { verifyStepUpToken } from './webauthn';
 import { MERCHANT_ROLES } from './users';
+import { assertNotLockedOut, clearFailures, recordFailure, LOGIN_POLICY, PIN_POLICY, TWO_FACTOR_POLICY } from './authAttempts';
 
 export interface AuthResult {
   token: string;
@@ -51,7 +52,14 @@ export function register(input: CreateUserInput & { password: string }): AuthRes
 export function login(identifier: string, password: string): AuthResult {
   const email = normalizeEmail(identifier);
   const row = identifier.includes('@') ? findUserByEmail(email!) : findUserByPhone(identifier) || findUserByEmail(identifier);
-  if (!row || !verifyPassword(password, row.password_hash)) throw unauthorized('Invalid credentials', 'invalid_credentials');
+  // Counted against the account, not the spelling of the identifier it was reached by: a phone number written three
+  // ways is one account, and the old throttle gave it three separate allowances.
+  if (row) assertNotLockedOut('login', row.id, LOGIN_POLICY);
+  if (!row || !verifyPassword(password, row.password_hash)) {
+    if (row) recordFailure('login', row.id, LOGIN_POLICY);
+    throw unauthorized('Invalid credentials', 'invalid_credentials');
+  }
+  clearFailures('login', row.id);
   return finishLogin(row);
 }
 
@@ -68,9 +76,16 @@ export function finishLogin(row: UserRow): AuthResult {
 /** A recovery code in place of the authenticator code completes the login; each code works once. */
 export function completeTwoFactor(row: UserRow, code: string): AuthResult {
   if (!row.two_factor_enabled || !row.two_factor_secret) throw badRequest('Two-factor authentication is not enabled');
+  // The second factor is six digits and the partial token that gets here lives ten minutes — long enough, unlimited,
+  // to cover most of that space at machine speed. Six wrong codes closes it.
+  assertNotLockedOut('two_factor', row.id, TWO_FACTOR_POLICY);
   const viaRecovery = isRecoveryCodeFormat(code);
   const ok = viaRecovery ? consumeRecoveryCode(row.id, code) : verifyTotp(decrypt(row.two_factor_secret), code);
-  if (!ok) throw unauthorized(viaRecovery ? 'Invalid or already used recovery code' : 'Invalid authentication code', 'invalid_2fa');
+  if (!ok) {
+    recordFailure('two_factor', row.id, TWO_FACTOR_POLICY);
+    throw unauthorized(viaRecovery ? 'Invalid or already used recovery code' : 'Invalid authentication code', 'invalid_2fa');
+  }
+  clearFailures('two_factor', row.id);
   updateUser(row.id, { last_login_at: now() });
   if (viaRecovery) {
     const left = recoveryCodesRemaining(row.id);
@@ -209,10 +224,22 @@ export function assertPin(row: UserRow, pin?: string, req?: { headers?: Record<s
   if (token && verifyStepUpToken(row, token)) return;
   if (!row.pin_hash) throw badRequest('Set a transaction PIN in security settings before sending money', 'pin_required');
   if (!pin) throw forbidden('Incorrect transaction PIN', 'invalid_pin');
+  // Checked before the memo, so a lock is absolute while it lasts. Four digits is ten thousand guesses, and until
+  // this existed nothing counted them: the feature-phone channels ask for this PIN and nothing else.
+  assertNotLockedOut('pin', row.id, PIN_POLICY);
   const memoKey = `${row.id}:${sha256(`${row.pin_hash}:${pin}`)}`;
   const remembered = PIN_MEMO.get(memoKey);
   if (remembered && remembered > Date.now()) return;
-  if (!verifyPassword(pin, row.pin_hash)) throw forbidden('Incorrect transaction PIN', 'invalid_pin');
+  if (!verifyPassword(pin, row.pin_hash)) {
+    const state = recordFailure('pin', row.id, PIN_POLICY);
+    if (state.locked)
+      notify(row.id, 'Transaction PIN locked', `Your transaction PIN was entered incorrectly ${state.failures} times and is locked for ${Math.round(PIN_POLICY.lockMs / 60_000)} minutes.`, {
+        kind: 'account',
+        loud: true,
+      });
+    throw forbidden('Incorrect transaction PIN', 'invalid_pin');
+  }
+  clearFailures('pin', row.id);
   if (PIN_MEMO.size > 10_000) PIN_MEMO.clear();
   PIN_MEMO.set(memoKey, Date.now() + PIN_MEMO_MS);
 }
@@ -228,14 +255,25 @@ export function beginTwoFactorSetup(row: UserRow) {
 /** Enables 2FA and returns the one-time recovery codes; they are shown once and never retrievable again. */
 export function enableTwoFactor(row: UserRow, code: string): { recoveryCodes: string[] } {
   if (!row.two_factor_secret) throw badRequest('Start 2FA setup first');
-  if (!verifyTotp(decrypt(row.two_factor_secret), code)) throw badRequest('Invalid authentication code', 'invalid_2fa');
+  assertNotLockedOut('two_factor', row.id, TWO_FACTOR_POLICY);
+  if (!verifyTotp(decrypt(row.two_factor_secret), code)) {
+    recordFailure('two_factor', row.id, TWO_FACTOR_POLICY);
+    throw badRequest('Invalid authentication code', 'invalid_2fa');
+  }
+  clearFailures('two_factor', row.id);
   updateUser(row.id, { two_factor_enabled: 1 });
   return { recoveryCodes: issueRecoveryCodes(row.id) };
 }
 
 export function disableTwoFactor(row: UserRow, code: string) {
   if (!row.two_factor_enabled || !row.two_factor_secret) throw badRequest('Two-factor authentication is not enabled');
-  if (!verifyTotp(decrypt(row.two_factor_secret), code)) throw badRequest('Invalid authentication code', 'invalid_2fa');
+  // Turning the second factor off is as sensitive as getting past it, so it is counted the same way.
+  assertNotLockedOut('two_factor', row.id, TWO_FACTOR_POLICY);
+  if (!verifyTotp(decrypt(row.two_factor_secret), code)) {
+    recordFailure('two_factor', row.id, TWO_FACTOR_POLICY);
+    throw badRequest('Invalid authentication code', 'invalid_2fa');
+  }
+  clearFailures('two_factor', row.id);
   updateUser(row.id, { two_factor_enabled: 0, two_factor_secret: null });
   // recovery codes belong to the 2FA enrolment: none stays valid once it is turned off
   getDb().prepare('UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(now(), row.id);

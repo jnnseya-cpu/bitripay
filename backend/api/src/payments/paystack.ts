@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { createHmac } from 'node:crypto';
+import { safeEqual } from '../lib/crypto';
 import type { GatewayProvider, InitiateContext, InitiateResult, VerifyResult, GatewayPaymentRow, WebhookEvent } from './types';
 
 const BASE = 'https://api.paystack.co';
@@ -81,10 +82,11 @@ export const paystackProvider: GatewayProvider = {
   async parseWebhook(req: Request, credentials): Promise<WebhookEvent[]> {
     const raw = (req as any).rawBody as Buffer | undefined;
     const sig = req.headers['x-paystack-signature'];
-    if (credentials.secretKey && raw) {
-      const expected = createHmac('sha512', credentials.secretKey).update(raw).digest('hex');
-      if (expected !== sig) throw new Error('Invalid Paystack signature');
-    }
+    // Previously the check was skipped whenever the key was absent, which accepted a forged `charge.success`.
+    if (!credentials.secretKey) throw new Error('Paystack webhooks are refused until the secret key is configured');
+    if (!raw) throw new Error('Paystack signature cannot be checked without the raw request body');
+    const expected = createHmac('sha512', credentials.secretKey).update(raw).digest('hex');
+    if (typeof sig !== 'string' || !safeEqual(expected, sig)) throw new Error('Invalid Paystack signature');
     const event = req.body;
     if (event.event === 'charge.success') return [{ providerRef: event.data.reference, status: 'succeeded', raw: event }];
     if (event.event === 'charge.failed') return [{ providerRef: event.data.reference, status: 'failed', raw: event }];

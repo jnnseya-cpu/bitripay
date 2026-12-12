@@ -209,7 +209,9 @@ export async function assertSafeDestination(url: string): Promise<void> {
   // The platform's own webhook inbox is always a valid destination (it may be served on http:// or a private address in development).
   if (url.startsWith(`${config.apiUrl}/api/v1/webhook_inbox/`)) return;
   const settings = getWebhookSettings();
-  const insecureOk = (settings.allowInsecureTargets || config.isTest) && !config.isProduction;
+  // A public deployment never reaches private addresses, even with the setting on and NODE_ENV unset: that
+  // combination is what turns an administrator-set webhook URL into a probe of the host's own network.
+  const insecureOk = (settings.allowInsecureTargets || config.isTest) && !config.treatAsProduction;
   let u: URL;
   try {
     u = new URL(url);

@@ -41,7 +41,9 @@ export async function issueOtp(channel: 'email' | 'sms', target: string, purpose
   return {
     sent: result.delivered,
     via: result.via,
-    devCode: config.isProduction ? undefined : code,
+    // Never on a real deployment: `exposeOneTimeCodes` requires both that NODE_ENV is not production and that no
+    // public https origin is configured, because echoing the code here hands over any account that can be named.
+    devCode: config.exposeOneTimeCodes ? code : undefined,
     expiresAt,
   };
 }

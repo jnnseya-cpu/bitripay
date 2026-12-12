@@ -39,6 +39,12 @@ export function hasPermission(user: { permissions?: string; tag?: string } | und
 
 export function requirePermission(permission: AdminPermission) {
   return (req: Request, _res: Response, next: NextFunction) => {
+    // An empty permissions list means super administrator, which is deliberate — and means this check passes for any
+    // account whose list is empty, which every ordinary account's is. It is only safe because the admin router mounts
+    // `requireAdmin` ahead of every route that uses it. That is one careless mount away from an open door, so the
+    // role is asserted here too rather than assumed from where the middleware happens to be used.
+    if (!req.user) return next(forbidden(`Missing admin permission: ${permission}`, 'permission_denied'));
+    if (req.user.role !== 'admin') return next(forbidden(`Missing admin permission: ${permission}`, 'permission_denied'));
     if (!hasPermission(req.user as any, permission)) return next(forbidden(`Missing admin permission: ${permission}`, 'permission_denied'));
     next();
   };

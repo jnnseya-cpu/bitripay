@@ -15,13 +15,22 @@ export interface TokenPayload {
   jti?: string;
 }
 
+/**
+ * One algorithm, named on both sides.
+ *
+ * `jwt.verify` without an `algorithms` list accepts whatever the token's own header asks for, which makes the token
+ * a party to deciding how it is checked. Nothing here is exploitable with a symmetric secret the attacker does not
+ * have, but the shape is the one behind every algorithm-confusion bug, and pinning it costs nothing.
+ */
+const ALGORITHM = 'HS256' as const;
+
 export function signToken(payload: TokenPayload, expiresIn: string = '7d'): string {
-  return jwt.sign({ ...payload, jti: payload.jti ?? randomUUID() }, config.jwtSecret, { expiresIn: expiresIn as any });
+  return jwt.sign({ ...payload, jti: payload.jti ?? randomUUID() }, config.jwtSecret, { expiresIn: expiresIn as any, algorithm: ALGORITHM });
 }
 
 export function verifyToken(token: string): TokenPayload | null {
   try {
-    return jwt.verify(token, config.jwtSecret) as TokenPayload;
+    return jwt.verify(token, config.jwtSecret, { algorithms: [ALGORITHM] }) as TokenPayload;
   } catch {
     return null;
   }

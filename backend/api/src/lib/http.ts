@@ -54,8 +54,15 @@ export const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFun
   Promise.resolve(fn(req, res, next)).catch(next);
 };
 
+/**
+ * The calling address, as far as it can be established.
+ *
+ * This used to return the first entry of X-Forwarded-For verbatim. That entry is written by the caller, so every
+ * limiter keyed on this value could be stepped around by varying a header — including the limiters in front of
+ * sign-in, one-time codes and the transaction PIN — and an API key's IP allowlist could be satisfied by naming an
+ * allowed address. `req.ip` applies the `trust proxy` setting (see `config.trustedProxyHops`), which believes only
+ * the hops that really are in front of this process and ignores anything the caller prepends.
+ */
 export function getClientIp(req: Request): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string') return fwd.split(',')[0].trim();
-  return req.socket.remoteAddress || 'unknown';
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }

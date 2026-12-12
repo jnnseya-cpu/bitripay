@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { safeEqual } from '../lib/crypto';
 import { shortCode } from '../lib/ids';
 import { getOperator } from '../services/momo';
 import { fromMinor } from '@bitripay/shared';
@@ -58,7 +59,7 @@ export const manualMomoProvider: GatewayProvider = {
    */
   async parseWebhook(req: Request, credentials): Promise<WebhookEvent[]> {
     const body = req.body ?? {};
-    if (!credentials.smsSecret || body.secret !== credentials.smsSecret) throw new Error('Invalid secret');
+    if (!credentials.smsSecret || typeof body.secret !== 'string' || !safeEqual(credentials.smsSecret, body.secret)) throw new Error('Invalid secret');
     const text = String(body.text ?? body.message ?? '');
     const ref = text.match(/MM[A-Z2-9]{6}/i)?.[0]?.toUpperCase();
     if (!ref) return [];

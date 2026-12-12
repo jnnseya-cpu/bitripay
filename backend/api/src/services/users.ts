@@ -219,9 +219,25 @@ export function createUser(input: CreateUserInput): UserRow {
   return getUserById(id);
 }
 
+/**
+ * The columns `updateUser` may write, checked because the column name is interpolated into the statement.
+ *
+ * Every caller today passes keys written in the source, so nothing reaches this from a request body — but the shape
+ * is one `updateUser(id, req.body)` away from being an injection point, and that is the kind of line somebody adds
+ * in a hurry. Reading the real column list from the table means this cannot drift out of date.
+ */
+let writableUserColumns: Set<string> | null = null;
+function userColumns(): Set<string> {
+  if (!writableUserColumns) writableUserColumns = new Set((getDb().prepare('SELECT name FROM pragma_table_info(?)').all('users') as { name: string }[]).map((c) => c.name));
+  return writableUserColumns;
+}
+
 export function updateUser(id: string, fields: Partial<Record<keyof UserRow, unknown>>): UserRow {
   const keys = Object.keys(fields).filter((k) => fields[k as keyof UserRow] !== undefined);
   if (keys.length === 0) return getUserById(id);
+  const allowed = userColumns();
+  const unknown = keys.filter((k) => !allowed.has(k));
+  if (unknown.length) throw new Error(`updateUser: refusing to write unknown column(s): ${unknown.join(', ')}`);
   const sets = keys.map((k) => `${k} = ?`).join(', ');
   const values = keys.map((k) => fields[k as keyof UserRow]);
   getDb()

@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { safeEqual } from '../lib/crypto';
 import type { GatewayProvider, InitiateContext, InitiateResult, VerifyResult, GatewayPaymentRow, WebhookEvent } from './types';
 
 function baseUrl(env: string) {
@@ -31,6 +32,9 @@ export const mpesaProvider: GatewayProvider = {
     { key: 'shortcode', label: 'Business shortcode' },
     { key: 'passkey', label: 'Passkey', secret: true },
     { key: 'env', label: 'Environment (sandbox | production)' },
+    // Daraja does not sign its callbacks, so the only thing that distinguishes Safaricom from anyone else is a secret
+    // nobody else has seen. It is appended to the CallBackURL registered with the STK push and checked on the way in.
+    { key: 'callbackSecret', label: 'Callback secret (appended to the callback URL; any long random string)', secret: true },
   ],
   async initiate(ctx: InitiateContext): Promise<InitiateResult> {
     if (!ctx.payer.phone) throw new Error('Phone number required for M-Pesa');
@@ -74,7 +78,13 @@ export const mpesaProvider: GatewayProvider = {
     if (json.ResultCode !== undefined && json.ResultCode !== '4999' && json.errorCode !== '500.001.1001') return { status: 'failed', failureReason: json.ResultDesc, raw: json };
     return { status: 'pending', raw: json };
   },
-  async parseWebhook(req: Request): Promise<WebhookEvent[]> {
+  async parseWebhook(req: Request, credentials): Promise<WebhookEvent[]> {
+    // This callback carried no authentication of any kind: a POST naming a live CheckoutRequestID with ResultCode 0
+    // was enough to have a pending payment treated as paid.
+    const expected = credentials.callbackSecret;
+    if (!expected) throw new Error('M-Pesa callbacks are refused until a callback secret is configured');
+    const given = (req.headers['x-channel-secret'] as string | undefined) ?? (typeof req.query?.secret === 'string' ? req.query.secret : '');
+    if (!given || !safeEqual(expected, given)) throw new Error('Invalid M-Pesa callback secret');
     const cb = req.body?.Body?.stkCallback;
     if (!cb?.CheckoutRequestID) return [];
     return [{ providerRef: cb.CheckoutRequestID, status: cb.ResultCode === 0 ? 'succeeded' : 'failed', raw: req.body }];

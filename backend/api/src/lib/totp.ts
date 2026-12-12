@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -51,14 +51,24 @@ export function totpCode(secret: string, timeStep = Math.floor(Date.now() / 1000
   return String(code % 1_000_000).padStart(6, '0');
 }
 
+/** Compare two codes without letting the time taken say how much of the guess was right. */
+function sameCode(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
+
 /** Verify a 6-digit TOTP code allowing one step of clock drift either side. */
 export function verifyTotp(secret: string, code: string): boolean {
   const step = Math.floor(Date.now() / 1000 / 30);
   const normalized = code.replace(/\s/g, '');
+  // Every step is compared, and the comparison is constant-time, so neither the result nor the duration narrows the
+  // search. Guess *counting* is what actually stops a brute force here, and that lives in `services/authAttempts`.
+  let ok = false;
   for (const delta of [-1, 0, 1]) {
-    if (totpCode(secret, step + delta) === normalized) return true;
+    if (sameCode(totpCode(secret, step + delta), normalized)) ok = true;
   }
-  return false;
+  return ok;
 }
 
 export function otpauthUrl(issuer: string, account: string, secret: string): string {

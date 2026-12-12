@@ -249,7 +249,7 @@ for (const path of ['/beneficiary_bindings', '/beneficiary-bindings']) {
  * Consent evidence. In production it is produced by the payer's institution through the certified channel; while a
  * country runs on the simulator, the merchant (or an administrator) can record the simulated institution's proof.
  */
-switchRouter.post('/consents', ...merchantOnly, writeLimit, (req, res) => {
+switchRouter.post('/consents', ...merchantOnly, requireScope('payments:create'), writeLimit, (req, res) => {
   const b = validate(
     z.object({
       participant_id: z.string().min(1),

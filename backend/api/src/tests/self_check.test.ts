@@ -240,10 +240,32 @@ describe('what the detectors actually find', () => {
   it('finds nothing it cannot justify on a clean platform', () => {
     const sweep = runSweep({ trigger: 'test', fix: false });
     expect(sweep.detectorsFailed, 'every detector must run').toEqual([]);
-    // The sandbox genuinely has development secrets and an administrator with no second factor. Everything else
-    // must be quiet, or this register is noise.
+    // Three things are genuinely true of a fresh platform, and each is something a person has to do: the sandbox
+    // runs on development secrets, its administrator has no second factor, and the two feature-phone channels ship
+    // enabled with no shared secret, which since the December 2026 review means they refuse all traffic rather than
+    // accept it from anyone. Everything else must be quiet, or this register is noise.
     const byDetector = new Set(listIssues({ status: 'open' }).map((i) => i.detector));
-    expect([...byDetector].sort()).toEqual(['security.admin_mfa', 'security.secrets']);
+    expect([...byDetector].sort()).toEqual(['security.admin_mfa', 'security.channel_secrets', 'security.secrets']);
+  });
+
+  it('reports an enabled feature-phone channel with no shared secret, and goes quiet once one is set', async () => {
+    const { getChannelSettings, setSetting } = await import('../services/settings');
+    const detector = detectorById('security.channel_secrets')!;
+    // USSD and SMS both ship enabled with no secret, so a fresh platform has two of these.
+    expect(
+      detector
+        .run()
+        .map((x) => x.key)
+        .sort(),
+    ).toEqual(['sms', 'ussd']);
+
+    const before = getChannelSettings();
+    setSetting('channels', { ...before, ussd: { ...before.ussd, secret: 'aggregator-secret' }, sms: { ...before.sms, secret: 'aggregator-secret' } });
+    try {
+      expect(detector.run(), 'once the operator sets the secrets there is nothing to report').toEqual([]);
+    } finally {
+      setSetting('channels', before);
+    }
   });
 
   it('notices a module switch the server stopped reading', () => {

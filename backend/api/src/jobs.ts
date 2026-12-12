@@ -23,6 +23,7 @@ import { expireIntents } from './services/intents';
 import * as intents from './services/intents';
 import { runGuardian } from './services/guardian';
 import { runSweep } from './services/selfHeal/sweep';
+import { sweepAuthAttempts } from './services/authAttempts';
 import { processDueDeliveries } from './services/webhooks';
 import { syncCheckoutSessions } from './services/gateway';
 import { dispatchOutbox, recoverUncertainEmissions, expirePayments as expireSwitchPayments } from './services/switch/payments';
@@ -160,6 +161,14 @@ export function startJobs() {
           // The thing that watches for faults must not become one: a sweep that throws is logged and the platform
           // carries on, and the next sweep records the failure as an issue of its own.
           console.error(`[self-check] sweep failed: ${(err as Error).message}`);
+        }
+        try {
+          // Failed-attempt counters whose run went cold long ago. Counters with a live lock are left alone, so this
+          // can never be the thing that re-opens a credential somebody is working through.
+          const dropped = sweepAuthAttempts();
+          if (dropped) console.log(`[self-check] cleared ${dropped} stale failed-attempt counter(s)`);
+        } catch (err) {
+          console.error(`[self-check] attempt-counter sweep failed: ${(err as Error).message}`);
         }
       }
       // FX engine tools: alerts every minute, sweep rules hourly, forwards daily; merchant billing collects what is due.

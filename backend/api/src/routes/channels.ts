@@ -6,6 +6,7 @@
 import { Router } from 'express';
 import { rateLimit } from '../middleware/rateLimit';
 import { forbidden } from '../lib/errors';
+import { safeEqual } from '../lib/crypto';
 import { wrap } from '../lib/http';
 import { getChannelSettings } from '../services/settings';
 import { ussdRequest } from '../services/channels/ussd';
@@ -15,17 +16,30 @@ import { getWhatsAppSettings, verifyHandshake, verifySignature, whatsappInbound 
 export const channelsRouter = Router();
 const limit = rateLimit({ windowMs: 60_000, max: 600, keyPrefix: 'channels' });
 
-function checkSecret(req: any, secret: string) {
-  if (!secret) return;
+/**
+ * Authenticate an aggregator callback.
+ *
+ * An unset secret used to mean "do not check", and both of these channels ship enabled, so a default deployment
+ * accepted USSD and SMS traffic from anyone who could reach the port. That is not a quiet surface: the caller states
+ * which MSISDN is on the line, so the only thing between a stranger and a stranger's wallet was the transaction PIN —
+ * four digits, now rate-limited per account, but never something to leave as the single barrier. An unauthenticated
+ * channel is refused instead, and the refusal says what to set.
+ */
+function checkSecret(req: any, secret: string, channel: string) {
+  if (!secret)
+    throw forbidden(
+      `The ${channel} channel is switched on but has no shared secret. Set one in Console › Channels (and give it to the aggregator) before it will accept traffic.`,
+      'channel_secret_unset',
+    );
   const given = (req.headers['x-channel-secret'] as string | undefined) || String(req.query.secret ?? req.body?.secret ?? '');
-  if (given !== secret) throw forbidden('Invalid channel secret', 'channel_secret');
+  if (!given || !safeEqual(secret, given)) throw forbidden('Invalid channel secret', 'channel_secret');
 }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** USSD: body {sessionId, serviceCode, phoneNumber, text} (Africa's Talking) or {sessionId, phone, input} (generic). */
 channelsRouter.post('/ussd', limit, (req, res) => {
   const s = getChannelSettings().ussd;
-  checkSecret(req, s.secret);
+  checkSecret(req, s.secret, 'USSD');
   const b = req.body ?? {};
   const sessionId = String(b.sessionId ?? b.session_id ?? b.SessionId ?? req.query.sessionId ?? '');
   const phone = String(b.phoneNumber ?? b.phone ?? b.msisdn ?? b.MSISDN ?? b.from ?? '');
@@ -44,7 +58,7 @@ channelsRouter.post(
   limit,
   wrap(async (req, res) => {
     const s = getChannelSettings().sms;
-    checkSecret(req, s.secret);
+    checkSecret(req, s.secret, 'inbound SMS');
     const b = req.body ?? {};
     const phone = String(b.From ?? b.from ?? b.phone ?? b.msisdn ?? b.phoneNumber ?? '');
     const body = String(b.Body ?? b.text ?? b.message ?? b.body ?? '');

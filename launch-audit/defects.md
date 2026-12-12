@@ -217,3 +217,187 @@ enforcing it is now a failing test.
   a lockfile change is what preceded LA-012.
 - **Residual risk** Until it is declared, the API image carries the two consoles' build toolchains through its build
   stage. The `--omit=dev` pass keeps them out of the published image.
+
+# Defects — security review, December 2026
+
+A read of the authorisation, credential, callback and configuration paths. Every fix below is tested by performing
+the attack it prevents; `backend/api/src/tests/security_review.test.ts` holds those tests, and three of them were
+confirmed to fail when their fix was temporarily reverted.
+
+The first entry is the one that mattered. The others are mostly its ingredients.
+
+## LA-014 · Any wallet could be drained knowing only a phone number
+
+- **Severity** P1 (critical) · **Blocker** Yes · **Area** feature-phone channels / transaction PIN · **Status** FIXED, retested
+- **Preconditions** None. A default installation, reachable over the network.
+- **Steps**
+  1. `POST /api/ussd` with `{sessionId, phoneNumber: <victim>, text: ''}`. No credential of any kind.
+  2. Walk the menu to *Send money* or *Balance*. The menu asks for the account's transaction PIN.
+  3. Submit PINs. Four digits is ten thousand possibilities.
+  4. Vary `X-Forwarded-For` between attempts.
+- **Actual (before)** Each step worked. The wallet emptied.
+- **Root cause** Three separate faults that only matter together, which is why each had survived its own review.
+  1. `checkSecret` in `routes/channels.ts` began `if (!secret) return` — an unset shared secret meant *do not
+     check*. `DEFAULT_CHANNELS` ships `ussd.enabled: true` with `secret: ''`, so this was not a misconfiguration to
+     reach: it was the state of every fresh install.
+  2. The caller names the MSISDN the session belongs to. That is correct for an aggregator, whose traffic has been
+     authenticated by the secret above, and it is identity-by-assertion without it.
+  3. `assertPin` counted nothing. Not a failed-attempt counter, not a lockout, nothing — the only throttle in front
+     of it was per-address, and (see LA-016) the address came from a header the caller writes.
+- **Impact** Theft of customer funds at scale, from an unauthenticated endpoint, needing only a phone number —
+  which merchants print on receipts. No account on the platform was required. The audit trail would show the
+  victim's own PIN authorising each transfer.
+- **Fix** All three, because any one of them left the chain intact:
+  - `checkSecret` refuses the request when no secret is configured, and compares in constant time. USSD and inbound
+    SMS now answer nothing until an operator sets a secret and gives it to the aggregator.
+  - `assertPin` is counted in the new `auth_attempts` table: five wrong PINs lock the PIN for fifteen minutes, the
+    lock holds even against the correct PIN, a correct PIN clears the count, and the account holder is notified. At
+    five attempts per fifteen minutes a four-digit PIN takes over a year to walk.
+  - The client address is resolved through the trusted-hop count (LA-016).
+- **Regression test** `security_review.test.ts` — the PIN lockout, including over HTTP on `/api/transfers`;
+  `channels.test.ts` — the channel refuses without the secret, with the wrong secret, and outright when none is
+  configured.
+- **Operator action required** USSD and SMS will refuse all traffic until a secret is set in Console › Channels.
+  The new `security.channel_secrets` self-check detector reports this as high severity on every sweep, so the
+  console shows it rather than a customer discovering it.
+- **Residual risk** A four-digit PIN is still a four-digit PIN. The lockout makes guessing impractical; it does not
+  make the PIN strong. Six digits, or a passkey step-up, would.
+
+## LA-015 · Forged provider callbacks credited real money
+
+- **Severity** P1 (critical) · **Blocker** Yes · **Area** payment gateways · **Status** FIXED, retested
+- **Steps** `POST /api/webhooks/mpesa` with `{"Body":{"stkCallback":{"CheckoutRequestID":"<a pending ref>","ResultCode":0}}}`.
+- **Actual (before)** The payment was treated as paid and the funds credited. M-Pesa's parser took no credentials
+  at all and verified nothing, ever.
+- **Root cause** One shape repeated across four adapters: the signature check was conditional on the secret being
+  configured, so an unconfigured secret disabled the check instead of refusing the callback. Stripe went further
+  and explicitly fell back to `event = req.body`. Paystack and Flutterwave compared their signatures with `!==`.
+  M-Pesa had no check to disable. Only BTCPay failed closed.
+- **Impact** Anyone who could name a pending payment reference could have it settled. Combined with a sandbox
+  gateway that enabled itself whenever `NODE_ENV` was not `production` (LA-017), a mis-deployed server would also
+  accept payments that never happened.
+- **Fix** Every adapter refuses what it cannot verify. Stripe, Paystack and Flutterwave require their secret and
+  compare in constant time; the checks run before the API client is built, so the refusal names the real reason.
+  M-Pesa, whose callbacks cannot be signed, gained a `callbackSecret` credential field which is appended to the
+  `CallBackURL` registered with the STK push and required on the way in.
+- **Regression test** `security_review.test.ts` — each adapter refused without its secret, M-Pesa also with the
+  wrong one and accepted with the right one, and the credential field asserted to exist so an administrator can
+  actually set it.
+- **Considered and rejected** Refusing callbacks for a *disabled* gateway. It was implemented, then reverted: a
+  gateway is switched off while payments are still in flight, and dropping their settlement callbacks loses real
+  money to prevent nothing the signature check does not already prevent. The signature is the security boundary;
+  enablement is an operational switch.
+- **Residual risk** Real provider signatures are still untested against real providers (sandbox credentials
+  needed). M-Pesa's secret travels in a URL, so it will appear in the provider's logs; it authenticates the caller
+  and nothing more, and rotating it is a credential edit.
+
+## LA-016 · Every per-address rate limit could be stepped around with a header
+
+- **Severity** P2 (high) · **Blocker** No · **Area** rate limiting / API keys · **Status** FIXED, retested
+- **Actual (before)** `getClientIp` returned `X-Forwarded-For[0]` verbatim, and `app.set('trust proxy', true)`
+  trusted every hop. That entry is written by the caller. Varying it gave a fresh allowance on sign-in, one-time
+  codes, the PIN and every other address-keyed limiter, and satisfied an API key's IP allowlist by naming an
+  address on it.
+- **Fix** `trust proxy` is the configured hop count (`TRUSTED_PROXY_HOPS`, default 1 — Caddy in front of the
+  container), `getClientIp` returns `req.ip`, and the API-key allowlist uses the same resolution. The limiter's key
+  map also gained a ceiling: its sweep only dropped keys that had gone quiet, so a flood of fresh keys grew it
+  without bound and made every later request walk all of it.
+- **Regression test** `security_review.test.ts`.
+- **Residual risk** The limiters are still process-local, so a second instance doubles every allowance. The
+  credential lockouts of LA-014 are in the database for exactly this reason.
+
+## LA-017 · Dev-only relaxations switched themselves back on when NODE_ENV was missing
+
+- **Severity** P1 (critical) · **Blocker** Yes · **Area** configuration · **Status** FIXED, retested
+- **Root cause** `assertProductionSecrets` refused the built-in `dev-jwt-secret-change-me`, `dev-app-secret-change-me`
+  and `Admin123!` — but only when `config.isProduction`. With `NODE_ENV` unset it warned to the log and started.
+  The same flag gated three other relaxations: `issueOtp` returned the one-time code in its own response, the SSRF
+  guard on webhook targets stood down, and the sandbox gateway (whose payments always succeed) enabled itself.
+- **Impact** A deployment that lost one environment variable ran on a signing key published in this repository —
+  so anyone could mint an administrator token — with card PANs and gateway credentials encrypted under a published
+  key, a known admin password, and every OTP handed to whoever asked for it. It would look healthy.
+- **Fix** A second trigger that does not depend on being told: `config.publiclyServed` is true when any configured
+  origin is https and not loopback or `.local`. The boot check refuses either way, and `treatAsProduction` and
+  `exposeOneTimeCodes` (getters, so tests that set `isProduction` at runtime still work) gate the other three.
+- **Regression test** `hardening.test.ts` for the boot refusal, `security_review.test.ts` for the withheld code.
+- **Residual risk** The heuristic reads configured origins, not reality. A public deployment configured only with
+  `http://` origins is not detected; it would also not have TLS, which `goLive` already refuses.
+
+## LA-018 · A public API key read the merchant's balances and transaction history
+
+- **Severity** P2 (high) · **Blocker** No · **Area** API keys · **Status** FIXED, retested
+- **Steps** Mint a publishable key (`pk_…`), then `GET /api/v1/me` and `GET /api/v1/transactions` with it.
+- **Actual (before)** Both returned. So did `POST /api/v1/payment-requests`, in the merchant's name.
+- **Root cause** A publishable key exists to be shipped inside a web page — anyone who views source has it — and
+  it is issued with the single scope `payment_intents:read`. But `requireScope` only bounds a key where a route
+  declares a scope, and the merchant v1 router declares none: the key simply became `req.user`. `requireOrgPermission`
+  also returns early for every API-key caller, so nothing else stood in the way.
+- **Fix** `requireTrustedKey` refuses any key that does not hold `*` on that router, so an unscoped route is no
+  longer an unbounded one. `switchRouter.post('/consents')`, the only other unscoped write found on the partner
+  surface, now declares `payments:create`.
+- **Regression test** `security_review.test.ts`, which also asserts a secret key keeps its access on the same routes.
+- **Residual risk** The guard is per-surface, not structural: a new router with no scopes would repeat the mistake.
+  A default-deny that cannot be forgotten would need the scope declared where the route is mounted.
+
+## LA-019 · The second factor could be brute-forced
+
+- **Severity** P2 (high) · **Blocker** No · **Area** two-factor authentication · **Status** FIXED, retested
+- **Actual (before)** `completeTwoFactor` counted nothing. The partial token issued after the password step lives
+  ten minutes, and three codes out of a million are valid at any instant, so an attacker holding a stolen password
+  had a better-than-even chance of getting in within one token's lifetime at machine speed.
+- **Fix** Six wrong codes lock the second factor for fifteen minutes, counted in `auth_attempts`. Enabling and
+  disabling 2FA are code checks too and are counted the same way — disabling it is as sensitive as getting past it.
+  `verifyTotp` also compares in constant time now.
+- **Regression test** `security_review.test.ts`.
+- **Residual risk** Replay inside the code's own window is still possible: nothing records which codes have been
+  used, so a code observed in transit can be presented again for about 90 seconds. Recorded in `docs/LOCKED.md`.
+
+## LA-020 · The sign-in throttle could be flushed, and counted the same account twice
+
+- **Severity** P3 (medium) · **Blocker** No · **Area** sign-in · **Status** FIXED, retested
+- **Actual (before)** The throttle was a process-local map that ran `LOGIN_FAILURES.clear()` once it held 50,000
+  keys — fifty thousand failed sign-ins against invented identifiers cleared the count standing against the one
+  account being attacked. It was also keyed on the identifier as typed, so an account reachable by both its email
+  address and its phone number had two allowances of ten.
+- **Fix** Counted in `auth_attempts` against the resolved account id, inside `services/auth.login`.
+- **Regression test** `security_review.test.ts` (alternating identifiers for one account), and the existing
+  `security_hardening.test.ts` case still proves address-independence.
+
+## LA-021 · `requireMfaToken` accepted any valid token
+
+- **Severity** P3 (medium) · **Blocker** No · **Area** two-factor authentication · **Status** FIXED, retested
+- **Actual (before)** The guard on `POST /api/auth/2fa/verify` resolved any signed token — a full session included —
+  and checked neither sign-out, nor suspension, nor closure, nor password-change invalidation.
+- **Fix** Only `mfa === true` passes, and the revocation, status and `sessions_invalidated_at` checks that
+  `resolveBearer` performs are applied here too.
+- **Regression test** `security_review.test.ts`.
+
+## LA-022 · Hardening with no known exploit
+
+- **Severity** P4 (low) · **Area** several · **Status** FIXED
+- `requirePermission` passed for any account whose permissions list is empty, because an empty list means super
+  administrator. Every use is behind `requireAdmin`, so it was not reachable — but it is one careless mount from an
+  open door, so the role is now asserted in the check itself.
+- `jwt.verify` was called with no `algorithms`, letting the token name the algorithm used to check it. Not
+  exploitable with a symmetric secret an attacker does not hold; pinned to HS256 regardless, since it is the shape
+  behind every algorithm-confusion bug.
+- `express.json({ limit: '12mb' })` applied to every endpoint. JSON parsing is synchronous, so a handful of
+  concurrent 12 MB bodies at sign-in costs the process its event loop with no account and no rate limit involved.
+  Now 256 KB on the unauthenticated surfaces, 1 MB for provider callbacks, 12 MB only where documents are
+  submitted — all of which are behind a session.
+- `updateUser` interpolated its column names. Every caller passes keys written in the source, so nothing reached it
+  from a request body; it is one `updateUser(id, req.body)` from being an injection point, and now validates
+  against the real column list.
+- `manualMomo` compared its shared secret with `!==`. Constant-time now, like the others.
+
+## What this review looked at and found nothing wrong with
+
+Recorded so the next reader knows where not to start. SQL construction (every interpolation is an internal
+constant, column name or placeholder count — the one exception is LA-022's `updateUser`); the one-time code
+implementation (hashed, five attempts per code, three codes a minute per target, invalidated on reissue); the
+server-rendered Lite and marketing pages (consistent HTML escaping, and the Markdown renderer escapes before
+rendering and rejects `javascript:` targets); the event log's hash chain; the admin router's guard ordering; and
+the step-up token (five-minute expiry, bound to the account).
+
+Not looked at, and therefore not cleared: the two Expo applications, the front-end bundles, and anything that
+needs a running deployment.

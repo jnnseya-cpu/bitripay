@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { safeEqual } from '../lib/crypto';
 import type { GatewayProvider, InitiateContext, InitiateResult, VerifyResult, GatewayPaymentRow, WebhookEvent } from './types';
 
 const BASE = 'https://api.flutterwave.com/v3';
@@ -104,7 +105,10 @@ export const flutterwaveProvider: GatewayProvider = {
     return { status: 'pending', raw: data };
   },
   async parseWebhook(req: Request, credentials): Promise<WebhookEvent[]> {
-    if (credentials.webhookHash && req.headers['verif-hash'] !== credentials.webhookHash) throw new Error('Invalid Flutterwave webhook hash');
+    // Same fail-open shape as the others: an absent hash disabled the check rather than refusing the callback.
+    if (!credentials.webhookHash) throw new Error('Flutterwave webhooks are refused until the webhook hash is configured');
+    const given = req.headers['verif-hash'];
+    if (typeof given !== 'string' || !safeEqual(credentials.webhookHash, given)) throw new Error('Invalid Flutterwave webhook hash');
     const body = req.body;
     const data = body.data || body;
     if (!data?.tx_ref) return [];

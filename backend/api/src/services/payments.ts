@@ -253,7 +253,7 @@ const HOSTED_CARD_FLOWS: Record<string, string> = {
  */
 export function assertRawCardAccepted(gateway: { provider: string; name: string }, card: CardInput | undefined) {
   if (!card?.number) return;
-  if (gateway.provider === 'sandbox' && !config.isProduction) return;
+  if (gateway.provider === 'sandbox' && !config.treatAsProduction) return;
   const flow = HOSTED_CARD_FLOWS[gateway.provider] ?? `${gateway.name}'s hosted / tokenised card flow`;
   throw badRequest(
     `Raw card numbers are not accepted by this API. Start the payment without card details and complete it through ${flow}; the API returns the hosted/tokenised step as the intent's next action.`,
@@ -464,6 +464,7 @@ async function dispatchToProvider(
     updatePayment(payment.id, { saved_card_id: card.id });
   }
   const returnUrl = secrets.returnUrl || (payment.purpose === 'checkout' ? `${config.webUrl}/pay/${request!.code}?payment=${payment.id}` : `${config.webUrl}/add-money?payment=${payment.id}`);
+  const gatewayCredentials = getGatewayCredentials(gateway.id);
   let result: InitiateResult;
   try {
     result = await provider.initiate({
@@ -479,8 +480,10 @@ async function dispatchToProvider(
       savedCardToken,
       saveCard: !!secrets.saveCard && !!user,
       returnUrl,
-      callbackUrl: `${config.apiUrl}/api/webhooks/${gateway.id}`,
-      credentials: getGatewayCredentials(gateway.id),
+      // Providers that cannot sign their callbacks (M-Pesa Daraja) authenticate them with a secret carried in the
+      // URL they are told to call, so it has to be added here, where that URL is built.
+      callbackUrl: callbackUrlFor(gateway.id, gatewayCredentials),
+      credentials: gatewayCredentials,
       description: payment.purpose === 'checkout' ? `Payment to ${merchant!.business_name || merchant!.full_name}` : `${config.appName} wallet top-up`,
       operatorId: meta.operatorId ?? null,
     });
@@ -773,6 +776,12 @@ export function markPaymentSent(user: UserRow, id: string, proof: { reference?: 
   if (payment.stage === 'INSTRUCTION_ISSUED') transitionStage(id, 'PAYMENT_SENT', actorFor(user), { reference: proof.reference ?? null, hasImage: !!proof.image });
   else recordEvent('payment', id, 'payment.sent_report_updated', actorFor(user), { reference: proof.reference ?? null, hasImage: !!proof.image });
   return toPaymentView(getPayment(id));
+}
+
+/** The webhook URL a provider is asked to call back, carrying the callback secret when one is configured. */
+export function callbackUrlFor(gatewayId: string, credentials: Record<string, string>): string {
+  const base = `${config.apiUrl}/api/webhooks/${gatewayId}`;
+  return credentials.callbackSecret ? `${base}?secret=${encodeURIComponent(credentials.callbackSecret)}` : base;
 }
 
 export async function handleGatewayWebhook(gatewayId: string, req: Request): Promise<{ handled: number }> {

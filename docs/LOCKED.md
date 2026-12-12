@@ -33,7 +33,21 @@ broken on purpose and the named guard was confirmed to fail.
 | Hosted checkout is framable by a merchant: `/checkout*` carries `frame-ancestors https:` and **no** `X-Frame-Options` | `csp.test.ts` (API) and **`locked.test.ts`** (edge and web image) |
 | No deployment config re-imposes same-origin framing on the host serving `/checkout` | **`locked.test.ts`** — covers the dedicated Caddyfile, both shared-host snippets, and the host-level nginx and apache configs |
 | Production refuses the sample admin password and short secrets | `hardening.test.ts`; verified empirically against the compiled build |
+| **A process serving a public https origin refuses them too, whatever `NODE_ENV` says** | `hardening.test.ts` |
+| **One-time codes are never echoed in an API response on a public origin or in production** | `security_review.test.ts` |
 | Webhook destinations are SSRF-guarded (localhost, link-local and private ranges refused) | `contract_organisations.test.ts`; `launch-audit.mjs` probe `ssrf.webhook-endpoint` |
+| **Every provider callback is refused unless it can be verified** — Stripe, Paystack, Flutterwave, BTCPay by signature; M-Pesa, which signs nothing, by a secret carried in the callback URL | `security_review.test.ts`, `contract_bitcoin.test.ts` |
+| **USSD and inbound SMS refuse all traffic until a shared secret is configured** | `channels.test.ts`; reported by the `security.channel_secrets` detector |
+| **The transaction PIN locks for 15 minutes after 5 wrong attempts, in the database** | `security_review.test.ts` |
+| **The two-factor code locks after 6 wrong attempts** (completing, enabling and disabling) | `security_review.test.ts` |
+| **Sign-in failures are counted against the account, not the spelling of the identifier** | `security_review.test.ts`, `security_hardening.test.ts` |
+| **The client address comes from the trusted hop count, never from the caller's `X-Forwarded-For`** | `security_review.test.ts` |
+| **A publishable or restricted API key cannot reach a route that declares no scope** | `security_review.test.ts` |
+| **`requireMfaToken` accepts only the two-factor partial token**, and honours sign-out and account status | `security_review.test.ts` |
+| **`requirePermission` asserts the administrator role** rather than relying on where it is mounted | `security_review.test.ts` |
+| JWT is signed and verified as HS256 only | `security_review.test.ts` |
+| Request bodies are 256 KB on the unauthenticated surfaces, 1 MB for provider callbacks, 12 MB where documents are submitted | `security_review.test.ts` |
+| `updateUser` writes only real `users` columns | `security_review.test.ts` |
 
 Checkout framing deserves a note, because it is the one invariant whose guard is not obvious. In production that
 page is static files served by the web image behind a proxy, so the API never touches the response and the API's own
@@ -156,6 +170,18 @@ These are recorded so the gap is visible rather than assumed closed. Detail and 
 - Both administrator accounts still have no second factor; one has no PIN. The self-check register now reports this
   continuously as two high-severity issues rather than leaving it in a document, but it still needs a person: nothing
   in the code can enrol somebody's second factor.
+- **The December 2026 security review was a code review, not a penetration test.** It read the authorisation,
+  credential, callback and configuration paths and fixed what it found (see `launch-audit/defects.md`, LA-014 to
+  LA-022), each fix tested by performing the attack it prevents. What it did not do: run against a live deployment,
+  fuzz anything, test the mobile apps' own storage and pinning, or review the front-end bundles for secrets. A clean
+  review is evidence of care, not of absence — the same files had been read before and these findings were still
+  there.
+- **Replay of a two-factor code inside its own window is still possible.** A code stays valid for its 30-second step
+  plus one either side, and nothing records which codes have been used, so a code observed in transit can be
+  presented again within about 90 seconds. Counting wrong answers does not address this; a used-code register would.
+- **The rate limiters remain in process memory.** They are now keyed on an address the caller cannot choose and the
+  key map has a ceiling, but a second instance doubles every allowance. The credential lockouts are in the database
+  and so do not share this limitation — which is the reason they were put there.
 - **No part of this platform is penetration-tested by a person.** The self-check detectors are the subset that is
   safe to run against a live platform — configuration and code shape, read-only. The 34 adversarial traffic probes
   register accounts and move test money, so they belong against a scratch database. Neither replaces an external

@@ -246,7 +246,7 @@ export function ensureDefaultGateways() {
       upsertGateway({ id: 'open_banking', name: 'Pay by bank (open banking)', provider: 'open_banking', enabled: true, methods: ['bank'], currencies: [], sortOrder: 8 });
     return;
   }
-  upsertGateway({ id: 'sandbox', name: 'Sandbox (test)', provider: 'sandbox', enabled: !config.isProduction, methods: ['card', 'mobile_money', 'bank'], currencies: [], sortOrder: 0 });
+  upsertGateway({ id: 'sandbox', name: 'Sandbox (test)', provider: 'sandbox', enabled: !config.treatAsProduction, methods: ['card', 'mobile_money', 'bank'], currencies: [], sortOrder: 0 });
   upsertGateway({ id: 'stripe', name: 'Stripe', provider: 'stripe', enabled: !!config.stripe.secretKey, methods: ['card'], currencies: [], sortOrder: 1 });
   upsertGateway({
     id: 'paystack',

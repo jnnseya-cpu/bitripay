@@ -68,6 +68,13 @@ export function rateLimit(options: RateLimitOptions) {
     res.setHeader('X-RateLimit-Remaining', Math.max(0, options.max - stamps.length));
     if (hits.size > MAX_TRACKED_KEYS) {
       for (const [k, s] of hits) if (!s.length || s[s.length - 1] <= since) hits.delete(k);
+      // The sweep above only drops keys that have gone quiet, so a flood of fresh keys — which is what an attacker
+      // rotating a subject produces — left the map growing without bound and made every later request walk all of
+      // it. Past the cap, the least recently used keys go, so the map has a ceiling whatever arrives.
+      if (hits.size > MAX_TRACKED_KEYS) {
+        const oldestFirst = [...hits.entries()].sort((a, b) => (a[1][a[1].length - 1] ?? 0) - (b[1][b[1].length - 1] ?? 0));
+        for (let i = 0; i < oldestFirst.length - MAX_TRACKED_KEYS; i++) hits.delete(oldestFirst[i][0]);
+      }
     }
     next();
   };

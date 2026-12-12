@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { validate, wrap, parsePagination, redirectUrl } from '../lib/http';
-import { requireAuth, requireMerchant } from '../middleware/auth';
+import { requireAuth, requireMerchant, requireTrustedKey } from '../middleware/auth';
 import {
   listApiKeys,
   createApiKey,
@@ -115,7 +115,10 @@ merchantRouter.post(
  * Used by the WooCommerce plugin and any custom integration.
  */
 export const v1Router = Router();
-v1Router.use(requireAuth, (req, _res, next) => {
+// `requireTrustedKey`: none of the routes below declares a scope, so without it a publishable key — the one that is
+// meant to be public and sits in the merchant's own web page — read /me, the wallet balances and the whole
+// transaction history, and could raise payment requests in the merchant's name.
+v1Router.use(requireAuth, requireTrustedKey, (req, _res, next) => {
   if (req.user!.role !== 'merchant' && req.user!.role !== 'admin') return next(forbidden('API access requires a merchant account'));
   next();
 });

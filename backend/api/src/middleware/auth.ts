@@ -4,6 +4,7 @@ import { forbidden, unauthorized } from '../lib/errors';
 import { findUserById, isMerchantRole, MERCHANT_ROLES, type UserRow } from '../services/users';
 import { getDb } from '../db';
 import { sha256 } from '../lib/crypto';
+import { getClientIp } from '../lib/http';
 import { now } from '../lib/ids';
 import { getAppSettings, getSecuritySettings } from '../services/settings';
 import type { Role, OrgPermission, OrgRole } from '@bitripay/shared';
@@ -136,7 +137,9 @@ function resolveBearer(req: Request): UserRow | null {
       } catch {
         allowed = [];
       }
-      const ip = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() || req.socket?.remoteAddress || '';
+      // Resolved through the trusted-hop setting, not read straight off the header: taking the caller's first
+      // X-Forwarded-For entry meant the allowlist could be satisfied by claiming an address on it.
+      const ip = getClientIp(req);
       if (allowed.length && !allowed.includes(ip)) throw forbidden('This API key cannot be used from this IP address', 'ip_not_allowed');
     }
     getDb().prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(now(), row.id);
@@ -231,10 +234,18 @@ function assertTwoFactorPolicy(req: Request, user: UserRow) {
 export function requireMfaToken(req: Request, _res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) return next(unauthorized());
-  const payload = verifyToken(header.slice(7));
+  const payload = verifyToken(header.slice(7).trim());
   if (!payload) return next(unauthorized('Session expired', 'invalid_token'));
+  // Only the ten-minute partial token issued by the password step belongs here. It used to accept any valid token,
+  // including a full session, and it ignored both sign-out and the account's status.
+  if (payload.mfa !== true) return next(unauthorized('Two-factor authentication is not in progress', 'invalid_token'));
+  if (isSessionRevoked(payload)) return next(unauthorized('Session expired', 'invalid_token'));
   const user = findUserById(payload.sub);
   if (!user) return next(unauthorized());
+  if (user.status === 'suspended') return next(forbidden('Your account has been suspended', 'account_suspended'));
+  if (user.status === 'closed') return next(forbidden('This account has been closed', 'account_closed'));
+  if (user.sessions_invalidated_at && payload.iat !== undefined && payload.iat < Math.floor(Date.parse(user.sessions_invalidated_at) / 1000))
+    return next(unauthorized('Session expired. Please sign in again.', 'invalid_token'));
   req.user = user;
   next();
 }
@@ -250,6 +261,24 @@ export function requireScope(...scopes: ApiKeyScope[]) {
     if (held.includes('*') || scopes.some((s) => held.includes(s))) return next();
     next(forbidden(`This API key does not have the ${scopes.join(' or ')} scope`, 'scope_denied'));
   };
+}
+
+/**
+ * Surfaces that only a session or a secret key may reach.
+ *
+ * `requireScope` bounds an API key wherever a route declares the scope it needs, but a route that declares nothing
+ * bounded nothing: the key simply became `req.user`. That was fine for secret keys, which carry every scope by
+ * design, and wrong for the other two kinds. A publishable key (`pk_`) exists to be shipped inside a web page or a
+ * mobile app — it is public, and anyone who views source has it — yet on an undeclared route it reached the
+ * merchant's own profile, wallet balances and transaction history and could create payment requests in their name.
+ *
+ * So a key that is not a secret key is refused here rather than granted everything by default. Scoped routes are
+ * unaffected: they keep deciding for themselves through `requireScope`.
+ */
+export function requireTrustedKey(req: Request, _res: Response, next: NextFunction) {
+  if (req.authVia !== 'api_key') return next();
+  if ((req.apiKeyScopes ?? ['*']).includes('*')) return next();
+  next(forbidden(`A ${req.apiKeyKind ?? 'restricted'} key cannot be used here: this endpoint is not scoped, so it needs a secret key (sk_) or a signed-in session.`, 'key_kind_denied'));
 }
 
 export function requireRole(...roles: Role[]) {

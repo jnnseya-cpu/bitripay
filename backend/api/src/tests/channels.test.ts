@@ -4,17 +4,30 @@ import request from 'supertest';
 import { setupApp, registerUser, fund, adminToken } from './helpers';
 
 let app: ReturnType<typeof setupApp>;
-beforeAll(() => {
+/**
+ * Both feature-phone channels now refuse traffic until a shared secret is configured, so these tests configure one
+ * and send it, which is what a real aggregator does. They used to drive the channels with no secret at all — which
+ * was possible because that was the shipped default, and it is the hole this secret closes: the caller states which
+ * MSISDN is on the line, so an open USSD endpoint let a stranger walk a stranger's menu.
+ */
+const CHANNEL_SECRET = 'aggregator-shared-secret';
+beforeAll(async () => {
   app = setupApp();
+  const admin = await adminToken(app);
+  await request(app)
+    .put('/api/admin/channels/settings')
+    .set(admin.auth)
+    .send({ ussd: { secret: CHANNEL_SECRET }, sms: { secret: CHANNEL_SECRET } });
 });
 const phone = () =>
   `+2439${Math.floor(Math.random() * 1e8)
     .toString()
     .padStart(8, '0')}`;
 /** Africa's Talking style: the aggregator resends the whole path each time. */
-const at = (sessionId: string, phoneNumber: string, text: string) => request(app).post('/api/ussd').type('form').send({ sessionId, serviceCode: '*384*247#', phoneNumber, text });
+const at = (sessionId: string, phoneNumber: string, text: string) =>
+  request(app).post('/api/ussd').type('form').set('X-Channel-Secret', CHANNEL_SECRET).send({ sessionId, serviceCode: '*384*247#', phoneNumber, text });
 /** Generic gateway: one input per request, the API keeps the path. */
-const gen = (sessionId: string, ph: string, input: string) => request(app).post('/api/ussd?format=json').send({ sessionId, phone: ph, input });
+const gen = (sessionId: string, ph: string, input: string) => request(app).post('/api/ussd?format=json').set('X-Channel-Secret', CHANNEL_SECRET).send({ sessionId, phone: ph, input });
 
 describe('USSD', () => {
   it('registers a new phone with a name and PIN, then serves balance, code and help from the menu', async () => {
@@ -98,22 +111,40 @@ describe('USSD', () => {
     expect(r.text).toMatch(/^CON Bienvenue sur BitriPay/);
   });
 
-  it('protects the webhook with a shared secret when one is configured', async () => {
+  it('refuses the webhook without the shared secret, and refuses it outright when none is configured', async () => {
     const admin = await adminToken(app);
-    await request(app)
-      .put('/api/admin/channels/settings')
-      .set(admin.auth)
-      .send({ ussd: { secret: 'top-secret' } });
-    const denied = await at('x1', phone(), '');
-    expect(denied.status).toBe(403);
-    const ok = await request(app).post('/api/ussd?secret=top-secret').type('form').send({ sessionId: 'x2', phoneNumber: phone(), text: '' });
-    expect(ok.status).toBe(200);
+    // No secret header at all, while one is configured.
+    const noHeader = await request(app).post('/api/ussd').type('form').send({ sessionId: 'x1', phoneNumber: phone(), text: '' });
+    expect(noHeader.status).toBe(403);
+    expect(noHeader.body.error.code).toBe('channel_secret');
+    // The wrong one.
+    const wrong = await request(app).post('/api/ussd').type('form').set('X-Channel-Secret', 'not-it').send({ sessionId: 'x1b', phoneNumber: phone(), text: '' });
+    expect(wrong.status).toBe(403);
+    // The query parameter is accepted too: some aggregators cannot set headers.
+    const viaQuery = await request(app).post(`/api/ussd?secret=${CHANNEL_SECRET}`).type('form').send({ sessionId: 'x2', phoneNumber: phone(), text: '' });
+    expect(viaQuery.status).toBe(200);
+
+    // The part that used to be wide open: with no secret configured the channel accepted anyone. USSD ships enabled,
+    // so that was the state of a fresh install. It must now refuse rather than serve.
     await request(app)
       .put('/api/admin/channels/settings')
       .set(admin.auth)
       .send({ ussd: { secret: '' } });
+    const unconfigured = await request(app).post('/api/ussd').type('form').send({ sessionId: 'x3', phoneNumber: phone(), text: '' });
+    expect(unconfigured.status).toBe(403);
+    expect(unconfigured.body.error.code).toBe('channel_secret_unset');
+    const stillRefused = await request(app).post('/api/ussd').type('form').set('X-Channel-Secret', CHANNEL_SECRET).send({ sessionId: 'x4', phoneNumber: phone(), text: '' });
+    expect(stillRefused.status, 'no secret configured means no traffic, whatever the caller sends').toBe(403);
+
+    await request(app)
+      .put('/api/admin/channels/settings')
+      .set(admin.auth)
+      .send({ ussd: { secret: CHANNEL_SECRET } });
     const view = await request(app).get('/api/admin/channels').set(admin.auth);
-    expect(view.body.settings.ussd.secret).toBe('');
+    // The console shows that a secret is set without echoing it back, which is why this is the masked form and not
+    // the value itself.
+    expect(view.body.settings.ussd.secret).not.toBe('');
+    expect(view.body.settings.ussd.secret, 'the configured secret must not be readable back out of the console').not.toBe(CHANNEL_SECRET);
     expect(view.body.ussdSessions.length).toBeGreaterThan(0);
   });
 });
@@ -128,6 +159,7 @@ describe('SMS commands', () => {
       request(app)
         .post('/api/sms/inbound')
         .type('form')
+        .set('X-Channel-Secret', CHANNEL_SECRET)
         .send({ from: ph, text, ...extra });
     let r = await sms('HELP');
     expect(r.text).toContain('BAL <PIN>');
@@ -145,14 +177,14 @@ describe('SMS commands', () => {
     r = await sms('STMT 1234');
     expect(r.text).toMatch(/^Last: /);
     // Twilio field names get TwiML back
-    const tw = await request(app).post('/api/sms/inbound').type('form').send({ From: ph, Body: 'CODE' });
+    const tw = await request(app).post('/api/sms/inbound').type('form').set('X-Channel-Secret', CHANNEL_SECRET).send({ From: ph, Body: 'CODE' });
     expect(tw.headers['content-type']).toContain('text/xml');
     expect(tw.text).toContain('<Message>Your BitriPay code is');
     // unknown numbers are invited to register, and can
     const newPhone = phone();
-    const unknown = await request(app).post('/api/sms/inbound?format=json').send({ phone: newPhone, message: 'BAL 1234' });
+    const unknown = await request(app).post('/api/sms/inbound?format=json').set('X-Channel-Secret', CHANNEL_SECRET).send({ phone: newPhone, message: 'BAL 1234' });
     expect(unknown.body.reply).toContain('not registered');
-    const reg = await request(app).post('/api/sms/inbound?format=json').send({ phone: newPhone, message: 'REG Papa Jean 5555' });
+    const reg = await request(app).post('/api/sms/inbound?format=json').set('X-Channel-Secret', CHANNEL_SECRET).send({ phone: newPhone, message: 'REG Papa Jean 5555' });
     expect(reg.body.reply).toMatch(/^Welcome Papa Jean\. Your BitriPay code is @/);
     const admin = await adminToken(app);
     const log = await request(app).get('/api/admin/channels').set(admin.auth);

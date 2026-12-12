@@ -114,7 +114,9 @@ export function bootstrap() {
 export function createApp() {
   ensureDefaultContent();
   const app = express();
-  app.set('trust proxy', true);
+  // Trust only the proxies that are actually in front of this process. `true` trusted every hop, which means the
+  // leftmost X-Forwarded-For entry — the one the caller writes — became req.ip.
+  app.set('trust proxy', config.trustedProxyHops);
   app.disable('x-powered-by');
   // Correlation id first: every response (including parse errors and 404s) echoes X-Correlation-Id and every
   // service down the chain can read it from the request context.
@@ -141,15 +143,30 @@ export function createApp() {
       credentials: false,
     }),
   );
-  app.use(
-    express.json({
-      limit: '12mb',
-      verify: (req, _res, buf) => {
-        (req as any).rawBody = buf;
-      },
-    }),
-  );
-  app.use(express.urlencoded({ extended: true }));
+  // Keep the raw bytes: provider webhook signatures are computed over exactly what was sent, so they cannot be
+  // checked against a re-serialised body.
+  const captureRaw = (req: express.Request, _res: express.Response, buf: Buffer) => {
+    (req as any).rawBody = buf;
+  };
+  /**
+   * Body limits by exposure.
+   *
+   * Identity documents, statement imports and profile pictures are genuinely megabytes, so the ceiling has to stay
+   * high where those are submitted — all of them behind a session. The surfaces anyone can reach without credentials
+   * need nothing of the sort, and a 12 MB ceiling there is an invitation: JSON parsing is synchronous and
+   * single-threaded, so a handful of concurrent 12 MB bodies posted at sign-in costs the whole process its event
+   * loop, with no account and no rate limit involved. These are mounted first, and body-parser skips a request whose
+   * body another parser has already read, so the general parser below never re-reads them.
+   */
+  const PUBLIC_BODY_LIMIT = '256kb';
+  for (const surface of ['/api/auth', '/api/ussd', '/api/sms', '/api/whatsapp', '/api/pay', '/api/checkout', '/lite']) {
+    app.use(surface, express.json({ limit: PUBLIC_BODY_LIMIT, verify: captureRaw }));
+  }
+  // Provider callbacks are not credentialed either, but they carry whatever the provider sends, so they get their own
+  // allowance: bigger than a form, far smaller than a document.
+  app.use('/api/webhooks', express.json({ limit: '1mb', verify: captureRaw }));
+  app.use(express.json({ limit: '12mb', verify: captureRaw }));
+  app.use(express.urlencoded({ extended: true, limit: PUBLIC_BODY_LIMIT }));
   app.use(idempotency);
 
   // Brand assets (logo, mark, favicon) served from backend/api/public/brand and proxied by the web and admin apps.

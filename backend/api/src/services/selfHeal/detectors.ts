@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDb } from '../../db';
+import { getChannelSettings } from '../settings';
 import { config, assertProductionSecrets } from '../../config';
 import { DEFAULT_MODULES, type ModuleFlags } from '../modules';
 import { parseJson } from '../../lib/json';
@@ -199,6 +200,46 @@ const secretsDetector: Detector = {
     assertProductionSecrets({ isProduction: false, jwtSecret: config.jwtSecret, appSecret: config.appSecret, admin: { password: config.admin.password } }).map((problem) =>
       f('security.secrets', 'security', 'critical', problem.split(' ')[0], 'Weak platform secret', problem, { problem }),
     ),
+};
+
+/**
+ * A feature-phone channel that is switched on with no shared secret.
+ *
+ * USSD and inbound SMS both ship enabled, and until December 2026 an unset secret meant "do not check" — so a fresh
+ * install answered both from anyone who could reach the port. The caller states which MSISDN is on the line, so that
+ * was a stranger's menu in a stranger's name, with only the transaction PIN behind it. Both channels now refuse
+ * traffic until a secret is configured, which closes the hole and leaves a channel that silently does nothing: this
+ * detector is what makes that state visible in the console instead of being found by a customer who cannot pay.
+ */
+const channelSecretDetector: Detector = {
+  id: 'security.channel_secrets',
+  area: 'security',
+  describe: 'Every enabled feature-phone channel has a shared secret, so it can actually accept traffic',
+  fixer: null,
+  run: () => {
+    const channels = getChannelSettings();
+    const out: Finding[] = [];
+    for (const [key, label] of [
+      ['ussd', 'USSD'],
+      ['sms', 'Inbound SMS'],
+    ] as const) {
+      const channel = channels[key] as { enabled?: boolean; secret?: string };
+      if (!channel?.enabled) continue;
+      if (channel.secret) continue;
+      out.push(
+        f(
+          'security.channel_secrets',
+          'security',
+          'high',
+          key,
+          `${label} is switched on with no shared secret`,
+          `${label} refuses every request until a secret is set in Console › Channels and given to the aggregator. Nothing can use the channel in the meantime. Before this was enforced, an unset secret meant the channel accepted anyone, and the caller chooses which phone number it claims to be.`,
+          { channel: key },
+        ),
+      );
+    }
+    return out;
+  },
 };
 
 /**
@@ -500,5 +541,5 @@ const staleDetector: Detector = {
   },
 };
 
-export const DETECTORS: Detector[] = [ledgerDetector, moduleDetector, secretsDetector, adminMfaDetector, sqlDetector, routeDetector, indexDetector, staleDetector];
+export const DETECTORS: Detector[] = [ledgerDetector, moduleDetector, secretsDetector, adminMfaDetector, sqlDetector, routeDetector, indexDetector, staleDetector, channelSecretDetector];
 export const detectorById = (id: string): Detector | undefined => DETECTORS.find((d) => d.id === id);

@@ -26,10 +26,51 @@ loadDotEnv();
 const env = process.env;
 const isTest = env.NODE_ENV === 'test' || !!env.VITEST;
 
+/**
+ * Whether this process is serving a real, public deployment — judged from the origins it is configured with rather
+ * than from NODE_ENV.
+ *
+ * NODE_ENV is one environment variable away from wrong, and when it is wrong every secret check below goes quiet: the
+ * built-in signing key is accepted, so anyone can mint an administrator token, and `issueOtp` returns the one-time
+ * code in its own response. A deployment answering for https://api.bitripay.com is production whatever it was told,
+ * so the hardening below keys off that instead. Local http origins, loopback and .local are development.
+ */
+function servesPublicOrigin(urls: string[]): boolean {
+  return urls.some((raw) => {
+    try {
+      const { protocol, hostname } = new URL(raw);
+      if (protocol !== 'https:') return false;
+      const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      if (h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.startsWith('127.')) return false;
+      return !h.endsWith('.local') && !h.endsWith('.localhost') && !h.endsWith('.internal');
+    } catch {
+      return false;
+    }
+  });
+}
+const publiclyServed = servesPublicOrigin([env.API_URL ?? '', env.WEB_URL ?? '', env.ADMIN_URL ?? '']);
+
 export const config = {
   env: env.NODE_ENV || 'development',
   isProduction: env.NODE_ENV === 'production',
   isTest,
+  /** Configured with a public https origin, so treated as production for secret hygiene whatever NODE_ENV says. */
+  publiclyServed,
+  /**
+   * Use this, not `isProduction`, for anything that must not be relaxed on a real deployment: dev-only relaxations
+   * keyed on NODE_ENV alone all switch themselves back on when NODE_ENV is missing, which is precisely the state a
+   * mis-deployed server is in.
+   */
+  get treatAsProduction(): boolean {
+    return config.isProduction || config.publiclyServed;
+  },
+  /**
+   * Whether one-time codes may be echoed in API responses, which the sandbox flow needs and a real deployment must
+   * never do. Both conditions have to hold: not production, and not serving a public origin.
+   */
+  get exposeOneTimeCodes(): boolean {
+    return !config.isProduction && !config.publiclyServed;
+  },
   port: Number(env.PORT || 4000),
   appName: env.APP_NAME || 'BitriPay',
   webUrl: (env.WEB_URL || 'http://localhost:5173').replace(/\/+$/, ''),
@@ -39,6 +80,15 @@ export const config = {
   appSecret: env.APP_SECRET || 'dev-app-secret-change-me',
   databasePath: isTest ? ':memory:' : env.DATABASE_PATH || path.resolve(process.cwd(), 'data', 'bitripay.db'),
   baseCurrency: env.BASE_CURRENCY || 'USD',
+  /**
+   * How many reverse proxies sit in front of this process, nearest first.
+   *
+   * This decides which entry of X-Forwarded-For is believed, and the header is written by whoever is calling. With
+   * every hop trusted, the leftmost entry wins and the caller chooses it, so one header defeated every per-address
+   * rate limit on the platform and every API key's IP allowlist. One hop is the deployed shape (Caddy in front of
+   * the container); 0 means the process is reached directly and the header is ignored entirely.
+   */
+  trustedProxyHops: Math.max(0, Number(env.TRUSTED_PROXY_HOPS ?? 1) || 0),
   /** National switch: path of the certified adapter module (delivered with the official profile); empty until then. */
   switch: { adapterModule: env.SWITCH_ADAPTER_MODULE || '' },
   admin: {
@@ -127,12 +177,17 @@ const DEFAULT_ADMIN_PASSWORD = 'Admin123!';
  * Insecure defaults are convenient in development and tests and a breach in production: refuse to start rather than
  * run with a guessable signing key or admin password.
  */
-export function assertProductionSecrets(c: { isProduction: boolean; jwtSecret: string; appSecret: string; admin: { password: string } }): string[] {
+export function assertProductionSecrets(c: { isProduction: boolean; publiclyServed?: boolean; jwtSecret: string; appSecret: string; admin: { password: string } }): string[] {
   const problems: string[] = [];
   if (c.jwtSecret.startsWith(DEV_SECRET_PREFIX) || c.jwtSecret.length < 32) problems.push('JWT_SECRET must be set to a random value of at least 32 characters');
   if (c.appSecret.startsWith(DEV_SECRET_PREFIX) || c.appSecret.length < 32) problems.push('APP_SECRET must be set to a random value of at least 32 characters');
   if (c.admin.password === DEFAULT_ADMIN_PASSWORD || c.admin.password.length < 12) problems.push('ADMIN_PASSWORD must be set to a strong value (12+ characters, not the default)');
-  if (c.isProduction && problems.length) throw new Error(`[config] refusing to start in production: ${problems.join('; ')}`);
+  // Either trigger refuses the boot. NODE_ENV alone is not enough: the whole point of `publiclyServed` is that the
+  // deployment which most needs this check is the one whose NODE_ENV was never set.
+  if ((c.isProduction || c.publiclyServed) && problems.length)
+    throw new Error(
+      `[config] refusing to start: ${problems.join('; ')}. ` + (c.isProduction ? 'NODE_ENV is production.' : 'This process serves a public https origin, so it is treated as production.'),
+    );
   return problems;
 }
 

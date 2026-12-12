@@ -100,16 +100,17 @@ export const stripeProvider: GatewayProvider = {
     return { status: 'pending', raw: intent };
   },
   async parseWebhook(req: Request, credentials): Promise<WebhookEvent[]> {
-    const stripe = client(credentials);
     const sig = req.headers['stripe-signature'];
     const raw = (req as any).rawBody as Buffer | undefined;
-    let event: Stripe.Event;
-    if (credentials.webhookSecret && sig && raw) {
-      event = stripe.webhooks.constructEvent(raw, sig as string, credentials.webhookSecret);
-    } else {
-      if (credentials.webhookSecret) throw new Error('Missing Stripe signature');
-      event = req.body as Stripe.Event;
-    }
+    // Checked before the client is built, because none of this needs one: an unverifiable callback should be refused
+    // for being unverifiable, not for whichever credential the client happens to want first.
+    //
+    // No signing secret used to mean "accept the body as given", which let anyone who knew a payment intent id post
+    // a `payment_intent.succeeded` and have the funds credited.
+    if (!credentials.webhookSecret) throw new Error('Stripe webhooks are refused until the signing secret is configured');
+    if (!sig) throw new Error('Missing Stripe signature');
+    if (!raw) throw new Error('Stripe signature cannot be checked without the raw request body');
+    const event: Stripe.Event = client(credentials).webhooks.constructEvent(raw, sig as string, credentials.webhookSecret);
     const intent = event.data.object as Stripe.PaymentIntent;
     if (event.type === 'payment_intent.succeeded') return [{ providerRef: intent.id, status: 'succeeded', raw: event }];
     if (event.type === 'payment_intent.payment_failed' || event.type === 'payment_intent.canceled') return [{ providerRef: intent.id, status: 'failed', raw: event }];
