@@ -12,7 +12,13 @@ import { DEFAULT_PAGES } from './policies';
 import { DEFAULT_ARTICLES } from './articles';
 import { allFeatureArticles } from './featureArticles';
 
-const CONTENT_VERSION = 4;
+/**
+ * Bump this whenever shipped public copy changes, or the change never reaches a deployment that has already seeded.
+ * 5: the Security policy now states exactly which fields are encrypted instead of claiming encryption "at rest",
+ * separates cards you pay with from virtual cards BitriPay issues, adds the attempt lockouts and the rule that an
+ * unverifiable provider callback is refused, and says plainly what is not claimed.
+ */
+const CONTENT_VERSION = 5;
 
 /** The one mailbox BitriPay operates and the canonical public host; earlier defaults mentioned other addresses and domains. */
 export const SUPPORT_EMAIL = 'support@bitripay.com';

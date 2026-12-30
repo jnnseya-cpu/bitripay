@@ -3564,4 +3564,85 @@ Rien pour un client ; ce n’est pas un produit. C’est la façon dont cette pl
 
 Elle est livrée désactivée, et elle devrait rester désactivée jusqu’à ce qu’elle ait été confrontée à l’historique de cette plateforme. D’ici là, l’agent rédacteur suit sa liste de sujets ordinaire, exactement comme avant que tout ceci existe — et c’est le point. Un contrôle qu’on ne peut pas désactiver sans casser quelque chose n’est pas un contrôle.`,
   },
+  'account-security': {
+    name: 'Sécurité du compte',
+    tagline: 'Les garde-fous, ce que chacun coûte à un attaquant, et ce qui n’est pas promis.',
+    headline: 'Ce qui sépare réellement un inconnu de votre argent',
+    excerpt:
+      'La plupart des pages de sécurité alignent des adjectifs. Celle-ci nomme ce qui arrête chaque attaque précise, le nombre de tentatives autorisées, et — à la fin — ce que nous avons délibérément choisi de ne pas promettre.',
+    usp: 'Chaque garde-fou décrit ici possède un test qui exécute l’attaque qu’il empêche, et la plateforme réexamine sa propre posture toutes les six heures — si bien qu’un garde-fou qui cesse discrètement de fonctionner devient une entrée datée dans un registre, et non un tableau de bord qui affiche encore « tout va bien ».',
+    audience: 'Toute personne qui décide de garder de l’argent ici, et le responsable conformité, la banque partenaire ou l’agrégateur qui doit poser la même question par écrit.',
+    problem:
+      'Toutes les applications de paiement se disent sûres : le mot ne porte plus d’information. Une page marketing ne dit pas si un mauvais code PIN peut être essayé dix mille fois, si une confirmation de paiement entrante est vérifiée ou simplement reçue, ni si quelqu’un remarquerait qu’un contrôle a cessé de fonctionner.',
+    how: [
+      'L’argent ne part que sur une approbation faite sur votre propre appareil — empreinte, visage, clé d’accès ou code PIN de transaction. La vérification biométrique a lieu dans le téléphone ; nous recevons un oui ou un non, jamais une empreinte ni une image de visage.',
+      'Les tentatives sont comptées, pas seulement ralenties. Cinq codes PIN erronés verrouillent le PIN, six codes d’authentification erronés verrouillent le second facteur, dix échecs de connexion verrouillent le compte, et les comptages sont tenus au nom du compte dans la base de données.',
+      'L’argent n’est crédité que sur une confirmation vérifiable : un message signé du processeur, ou — pour un opérateur qui ne signe rien — un secret que seul cet opérateur détient. Tout ce qui n’est pas vérifiable est refusé.',
+      'Toutes les six heures, la plateforme contrôle ses propres garde-fous et inscrit ce qu’elle trouve, horodaté, dans un registre que lit un administrateur. Un contrôle qui n’a pas pu s’exécuter est lui-même une entrée de gravité élevée.',
+    ],
+    proof: [
+      'Cinq codes PIN de transaction erronés verrouillent ce PIN pendant quinze minutes. Le verrou tient même face au bon PIN jusqu’à son expiration ; un PIN correct avant la limite remet le compteur à zéro.',
+      'Six codes à deux facteurs erronés verrouillent le second facteur, comptés de la même façon lorsque le code sert à désactiver l’authentification à deux facteurs.',
+      'Les compteurs de tentatives échouées sont des lignes de base de données rattachées au compte, et non des entrées dans un processus : redémarrer le serveur n’efface pas un verrouillage, et un second serveur partage le même comptage.',
+      'Les confirmations entrantes de Stripe, Paystack, Flutterwave et BTCPay sont refusées si la signature ne se vérifie pas. M-Pesa, dont les rappels ne portent aucune signature, est refusé si le secret de rappel ne correspond pas.',
+      'L’USSD et le SMS refusent toute requête tant qu’un secret partagé n’est pas configuré, et la console signale tout canal activé qui n’en a pas.',
+      'Les écritures du grand livre, les enregistrements d’audit et le journal d’événements ne peuvent être ni modifiés ni supprimés — des déclencheurs de base de données le refusent — et l’empreinte de chaque événement couvre la précédente : une histoire altérée rompt la chaîne et une seule passe la trouve.',
+      'Une clé d’API publiable, celle qui est destinée à figurer dans une page web marchande, ne peut lire ni le profil du marchand, ni les soldes des portefeuilles, ni l’historique des transactions.',
+    ],
+    cost: 'Rien. Rien de tout cela n’est une option payante, un module ou un forfait : les verrouillages, les vérifications de signature, le journal chaîné par empreintes et l’auto-contrôle toutes les six heures s’appliquent à chaque compte, y compris un portefeuille personnel gratuit.',
+    faq: [
+      {
+        question: 'BitriPay est-il impiratable ?',
+        answer:
+          'Non, et personne ne peut honnêtement l’affirmer d’aucun système. Ce que nous pouvons dire, c’est ce que fait chaque garde-fou, combien de tentatives il autorise, et ce qui n’est pas couvert — y compris qu’aucune partie de cette plateforme n’a encore été testée en intrusion par une équipe extérieure. Une entreprise qui prétend le contraire parle d’elle-même, pas de son logiciel.',
+      },
+      {
+        question: 'Que se passe-t-il si je verrouille mon propre code PIN ?',
+        answer:
+          'Attendez quinze minutes et réessayez, ou connectez-vous et changez le PIN dans les réglages de sécurité. Vous êtes averti lors d’un verrouillage — c’est aussi ainsi que vous apprendriez que quelqu’un d’autre cherchait à le deviner.',
+      },
+      {
+        question: 'Conservez-vous mon numéro de carte ?',
+        answer:
+          'Pas pour les cartes avec lesquelles vous payez : le processeur les tokenise et le numéro ne nous parvient jamais. Les cartes virtuelles émises par BitriPay font exception, puisque nous devons pouvoir vous en afficher le numéro ; celles-là sont chiffrées en AES-256-GCM.',
+      },
+      {
+        question: 'Comment saurais-je qu’un de ces garde-fous a cessé de fonctionner ?',
+        answer:
+          'La plateforme s’examine elle-même toutes les six heures et un administrateur en lit le résultat. Un contrôle qui ne peut pas s’exécuter est enregistré comme problème de gravité élevée plutôt que de passer en silence, car sinon le silence et la bonne santé se ressemblent exactement.',
+      },
+    ],
+    article: `Toutes les applications de paiement se disent sûres. Le mot a été employé si souvent, par tant de produits, qu’il n’apprend plus rien à un lecteur — cette page ne s’en sert donc pas comme argument. Elle nomme le garde-fou, le nombre de tentatives qu’il autorise, et à la fin ce qu’il ne couvre pas.
+
+## Votre approbation se fait sur votre téléphone
+
+L’argent ne quitte pas un compte sans une approbation faite sur l’appareil : empreinte, visage, clé d’accès ou code PIN de transaction. La vérification biométrique a lieu dans le matériel du téléphone lui-même ; BitriPay reçoit un oui ou un non, jamais une empreinte ni une image de visage. Une élévation par clé d’accès vaut cinq minutes : une approbation ne peut donc pas être conservée puis dépensée plus tard dans la journée.
+
+## Les tentatives sont comptées, pas seulement ralenties
+
+Un PIN à quatre chiffres, c’est dix mille possibilités — autant dire rien à la vitesse d’une machine si personne ne compte. Cinq tentatives erronées verrouillent ce PIN pendant quinze minutes, et le verrou tient même face au bon PIN jusqu’à son expiration : un verrou qui laisse passer la bonne réponse n’est pas un verrou. Un PIN correct avant la limite remet le compteur à zéro ; se tromper une ou deux fois ne coûte donc rien.
+
+Six codes à deux facteurs erronés verrouillent le second facteur. Ce comptage s’applique aussi lorsque le code sert à *désactiver* l’authentification à deux facteurs, car éteindre un contrôle mérite autant de soin que le franchir. Dix échecs de connexion verrouillent le compte, comptés au nom du compte et non du libellé par lequel on l’a atteint : un même compte ne peut donc pas obtenir plusieurs quotas en écrivant son numéro de trois façons.
+
+Ces comptages sont des lignes dans une table, non des entrées dans un processus en cours d’exécution. Cela compte doublement. Un comptage gardé en mémoire disparaît au redémarrage du serveur, ce qui n’est pas une propriété souhaitable pour ce qui se tient devant un portefeuille ; et un comptage rattaché à une adresse réseau se contourne, puisque l’adresse dont une requête se réclame est écrite par celui qui appelle.
+
+## Une confirmation doit être vérifiable
+
+Le moment dangereux, dans toute plateforme de paiement, est le message entrant qui annonce l’arrivée de l’argent. BitriPay ne crédite des fonds que sur une confirmation qu’elle peut vérifier : un message signé du processeur de cartes, un rappel signé du serveur Bitcoin, ou une confirmation signée d’un appareil de décaissement enregistré. Les opérateurs de mobile money qui ne signent rien sont refusés si le rappel ne porte pas un secret remis à ce seul opérateur. Une confirmation invérifiable est rejetée plutôt que crue — l’inverse du comportement habituel, où un contrôle non configuré cesse simplement de contrôler.
+
+Les canaux pour téléphones simples fonctionnent de même. L’USSD et le SMS refusent toute requête tant qu’un secret partagé n’a pas été convenu avec l’agrégateur, car sur ces canaux l’appelant déclare lui-même pour quel numéro il agit. Un canal qui le croit sur parole est un canal qui exécute l’instruction de n’importe qui.
+
+## Les enregistrements ne peuvent pas être modifiés
+
+Les écritures du grand livre, les enregistrements d’audit et le journal d’événements ne peuvent être ni modifiés ni supprimés ; des déclencheurs de base de données le refusent. L’empreinte de chaque événement couvre celle de l’événement précédent : une altération n’importe où dans l’histoire rompt la chaîne à partir de ce point, et une seule passe sur le journal la trouve. C’est ce qui permet de trancher un litige par la preuve plutôt que par celui qui raconte les faits avec le plus d’assurance.
+
+## Il faut bien surveiller les surveillants
+
+Les contrôles échouent rarement bruyamment. Ils échouent en silence, et une plateforme dont les vérifications ont cessé de tourner ressemble exactement à une plateforme sans problème. Toutes les six heures, BitriPay examine sa propre posture — invariants du grand livre, contrôles qui annoncent un état qu’ils n’imposent pas réellement, administrateurs sans second facteur, canaux activés sans secret — et inscrit ce qu’elle trouve, horodaté, dans un registre que lit un administrateur. Un contrôle qui ne peut pas s’exécuter est enregistré comme problème de gravité élevée à part entière, et un problème n’est clos que par un contrôle qui s’est réellement exécuté. Un registre vide signifie donc que quelqu’un a regardé sans rien trouver, et non que personne n’a regardé.
+
+## Ce qui n’est pas promis
+
+Aucun système n’est impénétrable. Chaque garde-fou décrit ici possède un test automatisé qui exécute l’attaque qu’il empêche : l’affaiblir fait échouer la compilation avant la mise en production — c’est une preuve de soin, pas une garantie de sûreté. Deux choses que vous devriez entendre de nous plutôt que découvrir : aucune partie de cette plateforme n’a encore été testée en intrusion par une équipe extérieure, et un code d’authentification peut encore être rejoué dans sa propre fenêtre de validité de quatre-vingt-dix secondes. Les notes d’ingénierie listent le reste, et si l’une de ces choses change, cette page change.`,
+    articleSlug: 'securite-du-compte-explique',
+  },
 };

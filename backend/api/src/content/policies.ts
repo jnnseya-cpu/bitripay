@@ -382,7 +382,10 @@ Unverified accounts have low daily and monthly limits. Verification raises them;
 - **Nothing settles on a screenshot.** A payment is confirmed only by the card processor's signed message, a signed confirmation from a registered payout device, or two administrators checking documentary evidence. A mobile-money confirmation SMS must match the amount, reference, recipient, SIM and time before money is marked as delivered.
 - **Two people for every sensitive action.** Creating balance, releasing a held payout, changing a rate or a corridor: one person proposes, a different person approves, both with step-up authentication.
 - **Immutable records.** Ledger entries, audit logs and events cannot be edited or deleted, and the event log is hash-chained so any tampering is visible.
-- **Encryption.** Data is encrypted in transit and at rest; card details are tokenised with the processor and never stored on our servers; PINs and passwords are hashed.
+- **Encryption, and exactly what it covers.** Traffic is HTTPS end to end. These fields are encrypted with AES-256-GCM before they are written: the numbers of virtual cards we issue, gateway and switch credentials, two-factor secrets, platform signing keys, webhook secrets and identity documents. PINs and passwords are hashed with bcrypt and cannot be read back — not by us, and not by anyone who obtains a copy of the database. Cards you pay *with* are tokenised by the processor and their numbers never reach us; virtual cards we issue for you are the exception, because we have to be able to show you the number. We do not claim whole-disk or whole-database encryption: the list above is what is encrypted.
+- **Guessing stops working.** Five incorrect transaction PINs lock that PIN for fifteen minutes, and the lock holds against the correct PIN until it expires. Six incorrect authentication codes lock the second factor. Ten failed sign-ins lock the account. The counts are kept in the database against the account itself, so they survive a restart and cannot be reset by trying a different spelling of your number. You are told when a lock happens, which is also how you would learn that somebody else was guessing.
+- **A payment is confirmed by the provider, not by whoever calls us.** Every inbound confirmation — card processor, mobile-money operator, Bitcoin server — is refused unless its signature verifies. An operator whose callbacks carry no signature at all is refused unless the message carries a secret only that operator has been given. A confirmation we cannot verify is rejected, not believed.
+- **The feature-phone channels are closed until they are configured.** USSD and SMS refuse every request until a shared secret is agreed with the aggregator, because on those channels the caller states which number it is acting for.
 - **Loud alerts.** You are told immediately when money moves, so an unexpected payment is noticed in seconds.
 - **Freeze in one tap.** Lost phone? Sign in elsewhere and freeze your account, or contact support.
 
@@ -392,7 +395,11 @@ BitriPay staff will never ask for your PIN, password or a code sent to your phon
 
 ## Reporting a vulnerability
 
-support@bitripay.com. We acknowledge within two working days and thank researchers publicly when they wish.`,
+support@bitripay.com. We acknowledge within two working days and thank researchers publicly when they wish.
+
+## What we do not claim
+
+No system is impenetrable, and a page that tells you otherwise is describing the company rather than the software. Each control above has an automated test that performs the attack it prevents, so weakening one fails the build before it ships — that is evidence of care, not a guarantee of safety. Two things we would rather you heard from us: no part of this platform has yet been penetration-tested by an outside team, and an authentication code can still be replayed inside its own ninety-second validity window. When either changes, this page changes.`,
   },
   {
     slug: 'regulatory',

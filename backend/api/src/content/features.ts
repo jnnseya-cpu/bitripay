@@ -1626,7 +1626,7 @@ Settlement is not charged separately. The fees on the statement are the fees on 
       },
     ],
     keywords: ['e-money safeguarding', 'is my balance safe', 'electronic money backing', 'safeguarding reconciliation', 'redeemable claim'],
-    related: ['ledger', 'add-money', 'risk-and-compliance'],
+    related: ['ledger', 'add-money', 'risk-and-compliance', 'account-security'],
     cta: { label: 'Read how funds are safeguarded', href: '/legal/safeguarding' },
     article: `The number in your account is a claim on somebody. Whether that claim is worth what it says depends entirely on rules you will never see operating.
 
@@ -1724,7 +1724,7 @@ Nothing. It is the condition on which balances exist at all.`,
       },
     ],
     keywords: ['kyc tiers', 'identity verification', 'account limits', 'sanctions screening', 'open account without documents'],
-    related: ['risk-and-compliance', 'emoney-and-safeguarding', 'wallets-and-transfers'],
+    related: ['risk-and-compliance', 'emoney-and-safeguarding', 'wallets-and-transfers', 'account-security'],
     cta: { label: 'Open an account', href: '/register' },
     article: `Every compliance team has met the same argument. The business says the form is costing them customers. Compliance says the form is what keeps the licence. Both are right, which is why the argument never ends.
 
@@ -1822,7 +1822,7 @@ Nothing. Higher tiers unlock higher limits, not better pricing.`,
       },
     ],
     keywords: ['sanctions screening', 'transaction monitoring', 'aml controls', 'compliance case management', 'pre-commit screening'],
-    related: ['kyc-and-identity', 'ledger', 'emoney-and-safeguarding'],
+    related: ['kyc-and-identity', 'ledger', 'emoney-and-safeguarding', 'account-security'],
     cta: { label: 'Read the compliance policies', href: '/policies' },
     article: `There are two places to put a sanctions check, and the gap between them is the difference between a control and an apology.
 
@@ -1873,6 +1873,93 @@ A **new beneficiary** can require a step-up and a cooling-off before a large amo
 Nothing. This is a condition of operating, not an upsell.`,
   },
 
+  {
+    key: 'account-security',
+    name: 'Account security',
+    slug: 'account-security',
+    category: 'trust',
+    module: null,
+    usp: 'Every control on this page has a test that performs the attack it prevents, and the platform re-examines its own posture every six hours — so a guard that quietly stops working becomes a dated entry in a register instead of a dashboard that still reads healthy.',
+    tagline: 'The guards, what each costs an attacker, and what is not claimed.',
+    headline: 'What actually stands between a stranger and your money',
+    excerpt:
+      'Most security pages list adjectives. This one lists the specific thing that stops each specific attack, the number of attempts it allows, and — at the end — what we have deliberately not claimed.',
+    audience: 'Anyone deciding whether to keep money here, and the compliance officer, partner bank or aggregator who has to ask the same question in writing.',
+    problem:
+      'Every payment application says it is secure, so the word has stopped carrying information. From a marketing page you cannot tell whether a wrong PIN can be tried ten thousand times, whether an incoming payment confirmation is checked or merely received, or whether anybody would notice if a control stopped working.',
+    how: [
+      'Money leaves only on an approval made on your own device — fingerprint, face, passkey or transaction PIN. The biometric check happens inside the phone; we receive a yes or a no and never a fingerprint or a face image.',
+      'Guessing is counted, not merely slowed. Five wrong PINs lock the PIN, six wrong authentication codes lock the second factor, ten failed sign-ins lock the account, and the counts are held against the account in the database.',
+      'Money is credited only on a confirmation that can be verified: a signed message from the processor, or — for an operator that signs nothing — a secret only that operator holds. Anything unverifiable is refused.',
+      'Every six hours the platform checks its own controls and writes what it finds, with a timestamp, into a register an administrator reads. A check that fails to run is itself a high-severity entry.',
+    ],
+    proof: [
+      'Five incorrect transaction PINs lock that PIN for fifteen minutes. The lock holds against the correct PIN until it expires; a correct PIN before the limit clears the count.',
+      'Six incorrect two-factor codes lock the second factor, counted the same way when the code is being used to switch two-factor authentication off.',
+      'The failed-attempt counters are rows in the database keyed to the account, not entries in a server process: restarting the server does not clear a lockout, and a second server shares the same count.',
+      'Inbound confirmations from Stripe, Paystack, Flutterwave and BTCPay are refused unless the signature verifies. M-Pesa, whose callbacks carry no signature, is refused unless the callback secret matches.',
+      'USSD and SMS refuse every request until a shared secret is configured, and the console reports any channel that is switched on without one.',
+      'Ledger entries, audit records and the event log cannot be updated or deleted — database triggers refuse it — and each event hash covers the previous one, so altered history breaks the chain and a single pass finds it.',
+      'A publishable API key, the kind meant to sit in a merchant web page, cannot read the merchant profile, the wallet balances or the transaction history.',
+    ],
+    cost: 'Nothing. None of this is a paid tier, an add-on or a plan: the lockouts, the signature checks, the hash-chained log and the six-hourly self-check apply to every account, including a free personal wallet.',
+    faq: [
+      {
+        question: 'Is BitriPay unhackable?',
+        answer:
+          'No, and nobody can honestly say that of any system. What we can say is what each control does, how many attempts it allows, and what is not covered — including that no part of this platform has yet been penetration-tested by an outside team. A company that claims otherwise is telling you about itself, not about its software.',
+      },
+      {
+        question: 'What happens if I lock myself out of my own PIN?',
+        answer:
+          'Wait fifteen minutes and try again, or sign in and change the PIN in security settings. You are notified when a lock happens — which is also how you would learn that somebody else had been guessing at it.',
+      },
+      {
+        question: 'Do you store my card number?',
+        answer:
+          'Not for cards you pay with: the processor tokenises those and the number never reaches us. Virtual cards that BitriPay issues are the exception, because we have to be able to show you the number; those are encrypted with AES-256-GCM.',
+      },
+      {
+        question: 'How would I know if one of these controls stopped working?',
+        answer:
+          'The platform examines itself every six hours and an administrator reads the result. A check that cannot run is recorded as a high-severity issue rather than passing quietly, because otherwise silence and health look identical.',
+      },
+    ],
+    keywords: ['payment security', 'two-factor authentication', 'transaction PIN lockout', 'webhook signature verification', 'account takeover protection'],
+    related: ['kyc-and-identity', 'risk-and-compliance', 'emoney-and-safeguarding'],
+    cta: { label: 'Read the security policy', href: '/legal/security' },
+    article: `Every payment application says it is secure. The word has been used so often, by so many products, that it no longer tells a reader anything — so this page does not use it as an argument. It names the control, the number of attempts it allows, and at the end the things it does not cover.
+
+## Your approval happens on your phone
+
+Money does not leave an account without an approval made on the device: a fingerprint, a face, a passkey or the transaction PIN. The biometric check happens inside the phone's own hardware; BitriPay receives a yes or a no, never a fingerprint or a face image. A passkey step-up is valid for five minutes, so an approval cannot be kept and spent later in the day.
+
+## Guessing is counted, not merely slowed
+
+A four-digit PIN is ten thousand possibilities, which is nothing at machine speed if nobody is counting. Five wrong attempts lock that PIN for fifteen minutes, and the lock holds against the correct PIN until it expires — a lock that lets the right answer through is not a lock. A correct PIN before the limit clears the count, so mistyping once or twice costs nothing.
+
+Six wrong two-factor codes lock the second factor. That count applies equally when the code is being used to switch two-factor authentication *off*, because turning a control off deserves the same care as getting past it. Ten failed sign-ins lock the account, counted against the account rather than against the name it was reached by, so one account cannot be given several allowances by spelling its phone number three ways.
+
+These counts are rows in a database table, not entries in a running process. That matters twice over. A count kept in memory disappears when the server restarts, which is not a property you want in the thing standing in front of a wallet; and a count kept against a network address can be stepped around, because the address a request claims to come from is written by whoever is calling.
+
+## A confirmation has to be verifiable
+
+The dangerous moment in any payment platform is the incoming message that says money has arrived. BitriPay credits funds only on a confirmation it can check: a signed message from the card processor, a signed callback from the Bitcoin server, or a signed confirmation from a registered payout device. Mobile-money operators that sign nothing at all are refused unless the callback carries a secret only that operator has been given. A confirmation that cannot be verified is rejected rather than believed — which is the opposite of the usual default, where an unconfigured check simply stops checking.
+
+The feature-phone channels work the same way. USSD and SMS refuse every request until a shared secret has been agreed with the aggregator, because on those channels the caller states which number it is acting for. A channel that takes anybody's word for that is a channel that acts on anybody's instruction.
+
+## The records cannot be edited
+
+Ledger entries, audit records and the event log cannot be updated or deleted; database triggers refuse it. Each event's hash covers the previous event's hash, so an alteration anywhere in history breaks the chain from that point and a single pass over the log finds it. This is what allows a dispute to be settled by evidence instead of by whoever gives the more confident account of what happened.
+
+## Something has to watch the watchmen
+
+Controls rarely fail loudly. They fail quietly, and a platform whose checks have stopped running looks exactly like a platform with nothing wrong. Every six hours BitriPay examines its own posture — ledger invariants, controls that report a state they do not actually enforce, administrators without a second factor, channels switched on without a secret — and writes what it finds, with a timestamp, into a register an administrator reads. A check that cannot run is recorded as a high-severity issue in its own right, and an issue is closed only by a check that actually ran. An empty register therefore means somebody looked and found nothing, not that nobody looked.
+
+## What is not claimed
+
+No system is impenetrable. Each control described here has an automated test that performs the attack it prevents, so weakening one fails the build before it ships — that is evidence of care, not a guarantee of safety. Two things you should hear from us rather than discover: no part of this platform has yet been penetration-tested by an outside team, and an authentication code can still be replayed inside its own ninety-second validity window. The engineering notes list the rest, and when any of it changes, this page changes.`,
+  },
   {
     key: 'disputes',
     name: 'Refunds and disputes',
