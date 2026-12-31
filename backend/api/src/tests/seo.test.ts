@@ -96,6 +96,50 @@ describe('public site', () => {
   });
 });
 
+/**
+ * The authorisation position is the one public statement that must never be stale in either direction, so it is
+ * rendered from the e-money programme records rather than written into the policy text. Both directions are tested:
+ * the page must say "not authorised" while nothing is live, and must stop saying it the moment something is.
+ */
+describe('the regulatory page states the live authorisation position', () => {
+  const programmes = () => request(app).get('/legal/regulatory');
+
+  it('says plainly that no market is authorised while no programme is live', async () => {
+    const page = await programmes();
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('No market is authorised for real money yet');
+    expect(page.text).toContain('not currently authorised to issue electronic money');
+    // The empty placeholder row this replaced said nothing at all to a reader.
+    expect(page.text).not.toContain('To be completed per market');
+  });
+
+  it('lists an authorised market once a programme goes live, and flags an incomplete record', async () => {
+    const { getDb } = await import('../db');
+    const { now, uuid } = await import('../lib/ids');
+    const at = now();
+    const insert = getDb().prepare(
+      `INSERT INTO emoney_programmes (id, currency, jurisdiction, issuer_model, issuer_name, licence_ref, regulator, safeguarding_bank, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?)`,
+    );
+    insert.run(uuid(), 'CDF', 'CD', 'partner_issuer', 'Example Issuer SA', 'BCC/2026/0001', 'Banque Centrale du Congo', 'Example Safeguarding Bank', at, at);
+    // A live programme whose licence reference was never recorded must not read as evidence of a licence.
+    insert.run(uuid(), 'KES', 'KE', 'own_authorisation', 'BitriPay Kenya', null, null, 'Example Bank KE', at, at);
+
+    const page = await programmes();
+    expect(page.status).toBe(200);
+    expect(page.text, 'the blanket notice must disappear once a market is live').not.toContain('No market is authorised for real money yet');
+    expect(page.text).toContain('Authorised markets');
+    expect(page.text).toContain('BCC/2026/0001');
+    expect(page.text).toContain('Banque Centrale du Congo');
+    expect(page.text).toContain('Incomplete records');
+    expect(page.text).toContain('not recorded');
+
+    getDb().prepare("DELETE FROM emoney_programmes WHERE jurisdiction IN ('CD', 'KE')").run();
+    const back = await programmes();
+    expect(back.text, 'removing the live programmes restores the notice').toContain('No market is authorised for real money yet');
+  });
+});
+
 describe('content agent and editing', () => {
   it('drafts an article for review (offline template without an API key), proposes keywords, audits and writes a social pack', async () => {
     const admin = await adminToken(app);

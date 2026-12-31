@@ -408,11 +408,7 @@ No system is impenetrable, and a page that tells you otherwise is describing the
 
 BitriPay offers electronic money and money-transfer services only where it is authorised to do so, either under its own licence or as the distributor or agent of a licensed issuer or payment institution. Until a corridor or currency is authorised, the app operates in **sandbox mode**, balances are labelled as having no real-world value, and no real customer funds are accepted.
 
-The table below is maintained by the compliance team and mirrors the corridor and issuer records in our systems. Where a row says "sandbox", the service is not yet live for real money in that market.
-
-| Country / currency | Legal issuer | Regulator | Authorisation reference | Safeguarding institution | Status |
-|---|---|---|---|---|---|
-| To be completed per market by the compliance team before go-live | | | | | sandbox |
+The authorisation position at the top of this page is not written here: it is read from the platform's own e-money programme records each time the page is loaded, so it cannot say "authorised" after a licence is withdrawn or "sandbox" after one is granted. Any market not listed there is not authorised, and its balances are sandbox balances with no real-world value.
 
 ## Registered entities
 

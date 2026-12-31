@@ -97,10 +97,12 @@ describe('aggregation fee on switch payments', () => {
   it('invoices a closed period, the merchant pays from the wallet, and an administrator can record or void', async () => {
     const second = await createPayment(50_000_00);
     await settle(second.payment_id);
-    // both entries belong to last month for the test
-    const last = new Date();
-    last.setMonth(last.getMonth() - 1);
-    const period = last.toISOString().slice(0, 7);
+    // Both entries belong to last month for the test. Built from the first of the month on purpose: `setMonth(m - 1)`
+    // keeps the day of the month, so on the 31st it overflows into a month with 30 days and lands back in the current
+    // one — which `closeAggregationPeriod` then rightly refuses as an open period. That made this test fail on five
+    // or six days a year (31 December among them) while the platform was behaving correctly.
+    const today = new Date();
+    const period = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
     getDb().prepare("UPDATE switch_fee_entries SET period = ? WHERE merchant_user_id = ? AND status = 'accrued'").run(period, merchant.user.id);
     const thisMonth = new Date().toISOString().slice(0, 7);
     expect(() => closeAggregationPeriod(thisMonth, 'admin')).toThrow(/past period/);

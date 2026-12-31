@@ -137,7 +137,7 @@ checked as well as the lockfile, because a lockfile can be regenerated: a fix th
 
 ## Calendar drift
 
-This platform has produced the same defect three times, and all three passed CI the day they were written:
+This platform has produced the same defect four times, and all four passed CI the day they were written:
 
 1. The open-banking income confidence moved between medium and high depending on the day of the month, because the
    statement generator used a rolling 180-day window that contained five or six salary dates.
@@ -147,9 +147,17 @@ This platform has produced the same defect three times, and all three passed CI 
    `monthsCovered` reported 6 on most days and 7 on others. A `reviewDate` of `2027-01-31` in the SLA suite reported
    itself overdue once that date passed.
 
-None of these is a test problem. Each was a service computing a window from "now" in a way whose answer depended on
-where in the month "now" fell. The rule that comes out of it: anchor a window to a calendar boundary, never to a
-count of days, and write fixtures relative to the current date unless the test needs a date to be in the past.
+4. The switch aggregation-fee suite derived "last month" with `setMonth(getMonth() - 1)`, which keeps the day of
+   the month. On the 31st that overflows a 30-day month and lands back in the current one, so the test asked the
+   platform to invoice an open period and the platform correctly refused. It failed on 31 December 2026 having been
+   green on 12 December, with nothing in between touching fees — five or six days a year where a correct platform
+   looked broken. Fixed by building the period from the first of the month.
+
+The first three are service defects; the fourth is a test defect, and it is in this list because it is the same
+mistake in a different file — an answer that depends on where in the month "now" falls. The rule that comes out of
+it: anchor a window to a calendar boundary, never to a count of days; when you need a neighbouring month, construct
+it from the first of that month rather than by shifting the current day; and write fixtures relative to the current
+date unless the test needs a date to be in the past.
 
 `npm run test:clock -w @bitripay/api` runs the whole suite with `Date` shifted forward by `CLOCK_FORWARD_DAYS`, so a
 fixture or window that will break in six months breaks now instead. The suite was verified at +0, +14, +45, +75,

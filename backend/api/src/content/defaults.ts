@@ -17,8 +17,10 @@ import { allFeatureArticles } from './featureArticles';
  * 5: the Security policy now states exactly which fields are encrypted instead of claiming encryption "at rest",
  * separates cards you pay with from virtual cards BitriPay issues, adds the attempt lockouts and the rule that an
  * unverifiable provider callback is refused, and says plainly what is not claimed.
+ * 6: the Regulatory page drops its empty placeholder table — the authorisation position is now rendered from the
+ * e-money programme records at request time, so it cannot go stale in either direction.
  */
-const CONTENT_VERSION = 5;
+const CONTENT_VERSION = 6;
 
 /** The one mailbox BitriPay operates and the canonical public host; earlier defaults mentioned other addresses and domains. */
 export const SUPPORT_EMAIL = 'support@bitripay.com';

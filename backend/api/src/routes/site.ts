@@ -10,7 +10,8 @@ import { validate, wrap } from '../lib/http';
 import { rateLimit } from '../middleware/rateLimit';
 import { listPosts, listTags, renderPost, bumpPostViews, getPost } from '../services/blog';
 import { listPages, getPage } from '../services/cms';
-import { renderMarkdown } from '../services/markdown';
+import { renderMarkdown, escapeHtml } from '../services/markdown';
+import { getDb } from '../db';
 import { applyDynamicLinks, sitemapXml, robotsTxt, recordReferrer, bumpPageview } from '../services/seo';
 import { getSeoSettings } from '../services/settings';
 import { blogIndexPage, blogPostPage, legalPage, rssXml, llmsTxt } from '../site/render';
@@ -45,10 +46,80 @@ siteRouter.get('/blog/:slug', publicLimit, (req, res) => {
   bumpPostViews(post.id);
   res.type('html').send(blogPostPage(post));
 });
+/**
+ * The authorisation position, computed at request time from the e-money programme records.
+ *
+ * This is the one statement on the public site that must never be stale in either direction. Written into the prose
+ * it goes wrong twice: it says "not authorised" on the day a licence lands, and — far worse — it keeps saying
+ * "authorised" on the day one is withdrawn or suspended. So it is read from the records the page already claims to
+ * mirror: `emoney_programmes`, where compliance records the issuer, the licence reference, the regulator and the
+ * safeguarding institution per currency and jurisdiction, and where `status` is what actually governs whether real
+ * money may move in that market.
+ *
+ * It fails towards caution. No records at all, or none live, produces the plain statement that no market is
+ * authorised; a record missing its licence reference is shown as incomplete rather than quietly presented as proof.
+ */
+interface AuthorisationRow {
+  currency: string;
+  jurisdiction: string;
+  issuer_model: string;
+  issuer_name: string | null;
+  licence_ref: string | null;
+  regulator: string | null;
+  safeguarding_bank: string | null;
+  status: string;
+}
+
+/**
+ * Read straight from the table rather than through `services/emoney`.
+ *
+ * Two reasons, one of which bit on the way in. Importing the e-money service here pulls its whole graph — risk,
+ * tiers, the ledger hooks — into the site router, and that inverted the order in which `ledger.ts` and `risk.ts`
+ * initialise, so the application stopped loading at all. And the page needs six columns, not the reserve position
+ * and readiness that the service computes for every programme it returns.
+ */
+const authorisationRows = (): AuthorisationRow[] =>
+  getDb()
+    .prepare('SELECT currency, jurisdiction, issuer_model, issuer_name, licence_ref, regulator, safeguarding_bank, status FROM emoney_programmes ORDER BY jurisdiction, currency')
+    .all() as AuthorisationRow[];
+
+function authorisationNotice(): string {
+  const programmes = authorisationRows();
+  const live = programmes.filter((p) => p.status === 'live');
+  const suspended = programmes.filter((p) => p.status === 'suspended');
+  const sandbox = programmes.filter((p) => p.status === 'sandbox');
+
+  if (!live.length) {
+    const counts = [sandbox.length ? `${sandbox.length} in sandbox` : '', suspended.length ? `${suspended.length} suspended` : ''].filter(Boolean).join(', ');
+    return `<div class="card" style="border-left:4px solid #b45309"><h2 style="margin-top:0">No market is authorised for real money yet</h2>
+<p class="lead"><strong>BitriPay is not currently authorised to issue electronic money or transmit money in any market.</strong> Every balance in the application is a sandbox balance with no real-world value, no real customer funds are accepted, and nothing on this site is an offer of a regulated service.</p>
+<p class="lead">This notice is generated from the platform's own programme records when you load the page${counts ? ` (${escapeHtml(counts)})` : ''}; it is not a sentence somebody remembered to write. It will be replaced by the authorised markets below as soon as a programme is recorded as live.</p></div>`;
+  }
+
+  const rows = live
+    .map((p) => {
+      const cell = (v: string | null | undefined) => (v && String(v).trim() ? escapeHtml(String(v)) : '<span class="pill muted">not recorded</span>');
+      return `<tr><td>${escapeHtml(p.jurisdiction)} / ${escapeHtml(p.currency)}</td><td>${cell(p.issuer_name)}</td><td>${escapeHtml(
+        p.issuer_model === 'own_authorisation' ? 'own authorisation' : p.issuer_model === 'partner_issuer' ? 'partner issuer' : p.issuer_model,
+      )}</td><td>${cell(p.licence_ref)}</td><td>${cell(p.regulator)}</td><td>${cell(p.safeguarding_bank)}</td></tr>`;
+    })
+    .join('');
+  const incomplete = live.filter((p) => !p.licence_ref || !p.regulator || !p.issuer_name);
+  const others = [sandbox.length ? `${sandbox.length} market${sandbox.length === 1 ? '' : 's'} still in sandbox` : '', suspended.length ? `${suspended.length} suspended` : '']
+    .filter(Boolean)
+    .join(' and ');
+  return `<div class="card"><h2 style="margin-top:0">Authorised markets</h2>
+<p class="lead">Read from the platform's programme records when you loaded this page. Any market not listed here is not authorised, and its balances are sandbox balances with no real-world value${others ? ` (${escapeHtml(others)})` : ''}.</p>
+<table><thead><tr><th>Jurisdiction / currency</th><th>Legal issuer</th><th>Model</th><th>Authorisation reference</th><th>Regulator</th><th>Safeguarding institution</th></tr></thead><tbody>${rows}</tbody></table>
+${incomplete.length ? `<p class="lead"><strong>Incomplete records.</strong> ${incomplete.length} live programme${incomplete.length === 1 ? ' is' : 's are'} missing an issuer, authorisation reference or regulator above. Treat a missing value as unverified rather than as evidence.</p>` : ''}</div>`;
+}
+
 function pageHtml(slug: string) {
   const page = getPage(slug);
   const md = renderMarkdown(page.content);
-  return { slug: page.slug, title: page.title, html: applyDynamicLinks(md.html, { currentPath: `/legal/${page.slug}` }).html, updatedAt: page.updatedAt };
+  const html = applyDynamicLinks(md.html, { currentPath: `/legal/${page.slug}` }).html;
+  // The regulatory page leads with the live position rather than with prose about it.
+  return { slug: page.slug, title: page.title, html: page.slug === 'regulatory' ? `${authorisationNotice()}${html}` : html, updatedAt: page.updatedAt };
 }
 siteRouter.get('/legal/:slug', publicLimit, (req, res) => res.type('html').send(legalPage(pageHtml(String(req.params.slug)), 'legal')));
 siteRouter.get('/about', publicLimit, (_req, res) => res.type('html').send(legalPage(pageHtml('about'), 'about')));
