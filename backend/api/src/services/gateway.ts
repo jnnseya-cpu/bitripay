@@ -1611,7 +1611,7 @@ const MAGIC = Object.fromEntries(SANDBOX_MAGIC_MSISDNS.filter((m) => (SIMULATION
  */
 export async function simulateOutcome(merchant: UserRow, intentId: string, outcome: SimulationOutcome, keyMode: 'live' | 'test' | null) {
   if (!getGatewayProductSettings().sandboxSimulation) throw forbidden('Sandbox simulation is disabled', 'simulation_disabled');
-  if (config.isProduction && keyMode !== 'test') throw forbidden('Simulation requires a test-mode API key', 'test_key_required');
+  if (config.treatAsProduction && keyMode !== 'test') throw forbidden('Simulation requires a test-mode API key', 'test_key_required');
   const intent = getIntentRow(intentId);
   if (intent.merchant_user_id !== merchant.id) throw notFound('Payment intent not found', 'intent_not_found');
   if (!intent.payment_request_id) throw conflict('Intent has no checkout request', 'not_simulatable');

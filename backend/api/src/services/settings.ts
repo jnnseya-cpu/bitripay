@@ -73,14 +73,18 @@ const DEFAULT_APP: AppSettings = {
   exchangeMarginBps: 100,
   agentCommissionBps: 50,
   // Production starts on live rates from a keyless provider refreshed every 6 hours; development keeps the test rates.
-  rateAutoRefreshHours: config.isProduction ? 6 : 0,
-  rateProvider: config.isProduction ? 'open_er_api' : 'manual',
+  // `treatAsProduction` because the failure is not cosmetic: with NODE_ENV unset a public deployment would quote real
+  // customers from the manual test grid and never refresh it.
+  rateAutoRefreshHours: config.treatAsProduction ? 6 : 0,
+  rateProvider: config.treatAsProduction ? 'open_er_api' : 'manual',
   rateProviderKey: '',
   autoSettlement: { enabled: false, minAmount: 10_000, intervalHours: 24 },
   maintenanceMode: false,
   registrationOpen: true,
   // Production never pays out to an unverified customer; development keeps the toggle off for the sandbox flows.
-  requireKycForWithdrawals: config.isProduction,
+  // `treatAsProduction`, not `isProduction`: with NODE_ENV unset this requirement silently switched itself off,
+  // and a platform that pays out to unverified customers because a variable was missing is an AML finding.
+  requireKycForWithdrawals: config.treatAsProduction,
   // P2P exchange trades are money exchange on the tariff grid.
   p2pFeeBps: 80,
 };
@@ -447,7 +451,9 @@ export interface SecuritySettings {
 }
 /** Production requires 2FA for every business and administrative role; development and tests stay opt-in. */
 const DEFAULT_SECURITY: SecuritySettings = {
-  require2fa: { merchant: config.isProduction, agent: config.isProduction, admin: config.isProduction },
+  // Likewise. This is the control that forces an administrator to enrol a second factor, and under `isProduction`
+  // it stopped asking on exactly the deployment least likely to have noticed anything else was wrong either.
+  require2fa: { merchant: config.treatAsProduction, agent: config.treatAsProduction, admin: config.treatAsProduction },
   graceDays: 7,
 };
 

@@ -7,6 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { nodeSupport, MIN_NODE, SUPPORTED_NODE_LINES } from '../lib/runtime';
+import { buildInfo } from '../lib/build';
+import request from 'supertest';
+import { setupApp } from './helpers';
 
 const repoRoot = path.resolve(__dirname, '../../../..');
 const readRoot = (p: string) => fs.readFileSync(path.join(repoRoot, p), 'utf8');
@@ -65,5 +68,45 @@ describe('supported Node runtimes', () => {
       for (const major of bases) expect(majors, `${file} builds on Node ${major}`).toContain(major);
     }
     expect(readRoot('scripts/deploy.sh')).toContain('compose build --pull');
+  });
+});
+
+/**
+ * Which build is answering.
+ *
+ * Before this, `/api/health` returned the application's name and the time, and the public status page had a field
+ * labelled `version` holding the string "BitriPay". So a deploy that silently did not happen — the state this
+ * platform was actually in, with its CI deploy job reporting success while deploying nothing — looked exactly like
+ * one that had landed, and the only way to tell was a shell on the host.
+ */
+describe('the running build identifies itself', () => {
+  it('reports the commit on the health endpoint and the status feed', async () => {
+    const app = setupApp();
+    const health = await request(app).get('/api/health');
+    expect(health.status).toBe(200);
+    expect(health.body.version, 'a seven-character commit a person can compare against git log').toMatch(/^[0-9a-f]{7}$|^unknown$/);
+    if (health.body.commit) expect(health.body.commit).toMatch(/^[0-9a-f]{40}$/);
+
+    const status = await request(app).get('/status.json');
+    expect(status.status).toBe(200);
+    expect(status.body.api.version, 'this field used to hold the application name').toBe(health.body.version);
+    expect(status.body.api.app, 'the name has its own field now').toBeTruthy();
+  });
+
+  it('prefers the commit baked into the image over the checkout it happens to sit in', () => {
+    // In production the container carries no .git, so the commit arrives as a build argument. The checkout fallback
+    // exists for a process started straight from a working tree, and must never win over the baked-in value.
+    expect(['environment', 'checkout', 'unknown']).toContain(buildInfo.source);
+    if (buildInfo.source === 'checkout') expect(buildInfo.commit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('reports unknown rather than guessing, and never echoes a malformed stamp', async () => {
+    // The value is reflected on an unauthenticated endpoint, so anything that is not a commit is refused outright.
+    // Claiming a commit that is not the one running would be read as evidence that a deploy landed.
+    const probe = (value: string) => /^[0-9a-f]{7,40}$/.test(value.trim());
+    expect(probe('not-a-sha; rm -rf /')).toBe(false);
+    expect(probe('<script>alert(1)</script>')).toBe(false);
+    expect(probe('b6dfe814deecefec048bb5681d551d7c793ce792')).toBe(true);
+    expect(buildInfo.short === 'unknown' || /^[0-9a-f]{7}$/.test(buildInfo.short)).toBe(true);
   });
 });

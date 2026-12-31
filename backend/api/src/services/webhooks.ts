@@ -358,7 +358,7 @@ export function emitEvent(userId: string, type: string, data: Record<string, unk
     resource: opts.resource ?? null,
     state_version: opts.stateVersion ?? null,
     account: opts.account ?? null,
-    livemode: config.isProduction,
+    livemode: config.treatAsProduction,
     data,
   };
   const payload = JSON.stringify(envelope);

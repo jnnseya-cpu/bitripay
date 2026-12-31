@@ -5,6 +5,7 @@
  * SLOs), so the site never drifts from the product.
  */
 import { layout, FOOTER_LINKS } from './render';
+import { buildInfo } from '../lib/build';
 import { escapeHtml } from '../services/markdown';
 import { absoluteUrl, breadcrumbJsonLd, pageTitle } from '../services/seo';
 import { getSeoSettings, getFees, getReferralSettings, getAppSettings } from '../services/settings';
@@ -510,7 +511,9 @@ export function statusData() {
   return {
     overall,
     checkedAt: new Date().toISOString(),
-    api: { ok: true, version: config.appName, mode: state.mode, reason: state.reason ?? null },
+    // `version` used to hold `config.appName`, i.e. the string "BitriPay" — a field labelled version that told a
+    // reader nothing about which version was running. It now carries the commit the process was built from.
+    api: { ok: true, app: config.appName, version: buildInfo.short, commit: buildInfo.commit, builtAt: buildInfo.builtAt, mode: state.mode, reason: state.reason ?? null },
     integrity: { eventChain: chain, lastGuardianCheck: guardian ? { ok: guardian.ok, createdAt: guardian.createdAt, findings: guardian.findings.length } : null },
     rails: railStates,
     slo: slo.classes.filter((c) => c.target).map((c) => ({ class: c.class, label: c.target!.label, p95Ms: c.windows['24h'].p95Ms, p99Ms: c.windows['24h'].p99Ms, requests: c.windows['24h'].count })),

@@ -56,6 +56,12 @@ compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "${EXTRA_FI
 # reusing whatever layer this host happened to cache. The Dockerfiles track the major line rather than pinning a
 # patch, so a Node or Alpine security release reaches production on the next deploy — but only if we ask for it.
 # Without --pull a host can rebuild for months on a base image it pulled once and stay vulnerable the whole time.
+# Stamp the image with the commit it is built from, so /api/health can answer "is this deployed?" without a shell
+# on the host. Exported rather than passed per-service: compose interpolates build args from the environment.
+BUILD_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+export BUILD_SHA BUILD_TIME
+if [ -n "$BUILD_SHA" ]; then echo "Building commit ${BUILD_SHA:0:7}"; else echo "Warning: not a git checkout, the deployed build will report its version as unknown"; fi
 compose build --pull
 # The images we do not build (caddy, alpine) are only fetched by `up` when absent, so refresh them too. Tolerated
 # rather than required: --ignore-buildable needs a recent Compose, and a host too old for it must still deploy.

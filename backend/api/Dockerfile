@@ -45,6 +45,13 @@ RUN mkdir -p backend/api/node_modules shared/core/node_modules shared/bitriqr/no
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# Which commit this image was built from. The container carries no .git, so it cannot work this out for itself:
+# scripts/deploy.sh and deploy/auto-deploy.sh pass it in, and /api/health reports it. Without it a deploy that
+# silently did not happen looks exactly like one that did.
+ARG BUILD_SHA=""
+ARG BUILD_TIME=""
+ENV BUILD_SHA=$BUILD_SHA
+ENV BUILD_TIME=$BUILD_TIME
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/shared/core shared/core
 COPY --from=build /app/shared/bitriqr shared/bitriqr

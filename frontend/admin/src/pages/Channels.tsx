@@ -8,6 +8,20 @@ import { Alert, Button, Chip, Field, Input, KV, PageHeader, Select, Switch, Tabl
  * Feature-phone channels: USSD (menu over any phone), SMS keyword commands and BitriPay Lite (no-JavaScript web).
  * Administrators configure the aggregator formats and ceilings here and drive the real menus in the simulator.
  */
+/**
+ * A shared secret for an aggregator callback.
+ *
+ * Both channels refuse every request until one is set, so this field is the last step between a switched-on channel
+ * and a working one — and the usual reason it stays empty is not knowing what to put in it. Generated in the browser
+ * with the platform's own CSPRNG; it leaves here only in the save request this form was going to send anyway, and it
+ * is never readable back out of the console afterwards.
+ */
+function generateChannelSecret(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function Channels() {
   const { toast } = useStore();
   const data = useAsync(() => api.get<any>('/api/admin/channels'), []);
@@ -232,8 +246,14 @@ function Settings({ d, ok, err }: { d: any; ok: (m: string) => void; err: (e: an
             <Field label={tr('Session timeout (minutes, e.g. 1.5 = 90 s)')}>
               <Input type="number" value={s.ussd.sessionTtlMinutes} onChange={(e) => u('sessionTtlMinutes', Number(e.target.value))} />
             </Field>
-            <Field label={tr('Webhook secret (X-Channel-Secret)')}>
+            <Field
+              label={tr('Webhook secret (X-Channel-Secret)')}
+              hint={tr('USSD refuses every request until this is set. Give the same value to the aggregator, as the ?secret= parameter of the callback URL or as the X-Channel-Secret header.')}
+            >
               <Input type="password" value={s.ussd.secret} onChange={(e) => u('secret', e.target.value)} />
+              <Button type="button" size="sm" variant="secondary" onClick={() => u('secret', generateChannelSecret())}>
+                {tr('Generate')}
+              </Button>
             </Field>
           </div>
         </div>
@@ -259,8 +279,11 @@ function Settings({ d, ok, err }: { d: any; ok: (m: string) => void; err: (e: an
               <Input value={s.sms.maxPerTransactionCurrency} onChange={(e) => m('maxPerTransactionCurrency', e.target.value.toUpperCase())} />
             </Field>
           </div>
-          <Field label={tr('Webhook secret')}>
+          <Field label={tr('Webhook secret')} hint={tr('Inbound SMS refuses every request until this is set. Give the same value to the aggregator.')}>
             <Input type="password" value={s.sms.secret} onChange={(e) => m('secret', e.target.value)} />
+            <Button type="button" size="sm" variant="secondary" onClick={() => m('secret', generateChannelSecret())}>
+              {tr('Generate')}
+            </Button>
           </Field>
           <h4>{tr('Lite web')}</h4>
           <Switch on={s.lite.enabled} onChange={(v) => setS({ ...s, lite: { enabled: v } })} label={tr('BitriPay Lite enabled (/lite)')} />

@@ -153,7 +153,7 @@ export function goLiveChecklist(): { mode: string; readyForLive: boolean; items:
   items.push({
     id: 'sandbox_off',
     label: 'Sandbox processor disabled',
-    ok: !sandbox?.enabled || (config.isProduction && !sandbox.config.allowInProduction),
+    ok: !sandbox?.enabled || (config.treatAsProduction && !sandbox.config.allowInProduction),
     blocking: true,
     detail: sandbox?.enabled ? 'Sandbox gateway is enabled' : 'Disabled',
     fix: 'Deposit / payment gateways → disable Sandbox',
@@ -328,8 +328,8 @@ export function goLiveChecklist(): { mode: string; readyForLive: boolean; items:
   items.push({
     id: 'public_urls',
     label: 'Public URLs are HTTPS on the production domain',
-    ok: !config.isProduction || [config.webUrl, config.adminUrl, config.apiUrl].every((u) => u.startsWith('https://')),
-    blocking: config.isProduction,
+    ok: !config.treatAsProduction || [config.webUrl, config.adminUrl, config.apiUrl].every((u) => u.startsWith('https://')),
+    blocking: config.treatAsProduction,
     detail: `web ${config.webUrl} · admin ${config.adminUrl} · api ${config.apiUrl}`,
     fix: 'WEB_URL=https://www.bitripay.com ADMIN_URL=https://admin.bitripay.com API_URL=https://api.bitripay.com (deploy/.env.production.example)',
   });

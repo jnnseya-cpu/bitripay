@@ -92,7 +92,7 @@ export function bootstrap() {
   ensureDefaultBindings();
   // The fictitious institutions of the simulator exist wherever the DRC connection runs on the simulator adapter (they
   // carry source SIMULATION and every pair says so); a production server that demonstrates the switch needs them too.
-  if (!config.isProduction || connectionForCountry('CD')?.simulation) ensureSimulationParticipants();
+  if (!config.treatAsProduction || connectionForCountry('CD')?.simulation) ensureSimulationParticipants();
   seedDefaultCatalogs();
   // Corridor network: the phases, corridors, counterparty slots, gates and open questions of the build specification
   // are inserted once and never overwritten, so the register exists before the module is ever switched on.
@@ -132,7 +132,7 @@ export function createApp() {
     // older header cannot express anything but same-origin or nothing.
     if (!isEmbeddablePath(req.path)) res.setHeader('X-Frame-Options', req.path.startsWith('/api/') || req.path.startsWith('/v1/') ? 'DENY' : 'SAMEORIGIN');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-    res.setHeader('Content-Security-Policy', contentSecurityPolicy(req, { production: config.isProduction }));
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy(req, { production: config.treatAsProduction }));
     next();
   });
   app.use(sloMiddleware);

@@ -29,6 +29,11 @@ services:
     build:
       context: ..
       dockerfile: backend/api/Dockerfile
+      args:
+        # Set by scripts/deploy.sh from the checkout being deployed; empty when somebody runs compose by hand, in
+        # which case /api/health reports the version as "unknown" rather than guessing.
+        BUILD_SHA: ${BUILD_SHA:-}
+        BUILD_TIME: ${BUILD_TIME:-}
     restart: unless-stopped
     env_file:
       - .env.production

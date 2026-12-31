@@ -6,6 +6,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { setupApp, registerUser, adminToken } from './helpers';
 import { config } from '../config';
 import { assertPin, setPin } from '../services/auth';
@@ -321,4 +323,66 @@ describe('the PIN itself is still what it was', () => {
 
 afterAll(() => {
   // leave no lockouts behind for other suites sharing the process
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The fail-open class, swept rather than spot-checked
+// ---------------------------------------------------------------------------------------------------------------------
+describe('security controls do not switch themselves off when NODE_ENV is missing', () => {
+  /**
+   * `config.isProduction` is `NODE_ENV === 'production'` and nothing more, so every control gated on it stops
+   * applying on a deployment whose NODE_ENV was never set — which is exactly the deployment least likely to have
+   * noticed anything else was wrong either. `config.treatAsProduction` is also true when the process is configured
+   * with a public https origin, so it holds in that case.
+   *
+   * These are the files where the distinction decides whether a control applies. Spot-checking them is how the
+   * first five were found and the next ten were missed, so this sweeps instead.
+   */
+  const GATING_FILES = [
+    'services/settings.ts',
+    'site/lite.ts',
+    'payments/index.ts',
+    'middleware/error.ts',
+    'app.ts',
+    'services/webhooks.ts',
+    'services/gateway.ts',
+    'services/openBanking.ts',
+    'services/goLive.ts',
+  ];
+
+  it.each(GATING_FILES)('%s gates on treatAsProduction, not on NODE_ENV alone', (file) => {
+    const src = readFileSync(resolve(__dirname, '..', file), 'utf8');
+    const offending = src
+      .split('\n')
+      .map((line, i) => ({ line: line.trim(), n: i + 1 }))
+      .filter((l) => l.line.includes('config.isProduction') && !l.line.startsWith('//') && !l.line.startsWith('*'));
+    expect(
+      offending.map((l) => `${file}:${l.n} ${l.line}`),
+      'a control gated on NODE_ENV alone is a control that stops applying when NODE_ENV is missing',
+    ).toEqual([]);
+  });
+
+  it('treats a public https origin as production even with NODE_ENV unset', () => {
+    const wasProduction = config.isProduction;
+    const wasPublic = config.publiclyServed;
+    try {
+      (config as any).isProduction = false;
+      (config as any).publiclyServed = true;
+      expect(config.treatAsProduction).toBe(true);
+      expect(config.exposeOneTimeCodes, 'one-time codes must not be echoed on a public deployment').toBe(false);
+      (config as any).publiclyServed = false;
+      expect(config.treatAsProduction, 'a local development process is still development').toBe(false);
+    } finally {
+      (config as any).isProduction = wasProduction;
+      (config as any).publiclyServed = wasPublic;
+    }
+  });
+
+  it('still requires a second factor of an administrator on a public deployment', async () => {
+    // The platform cannot enrol somebody's second factor, but it can refuse to stop asking. This is the setting that
+    // drives that refusal, and it was reading NODE_ENV.
+    const src = readFileSync(resolve(__dirname, '..', 'services/settings.ts'), 'utf8');
+    expect(src).toMatch(/require2fa: \{ merchant: config\.treatAsProduction, agent: config\.treatAsProduction, admin: config\.treatAsProduction \}/);
+    expect(src).toMatch(/requireKycForWithdrawals: config\.treatAsProduction/);
+  });
 });

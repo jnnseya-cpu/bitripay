@@ -206,7 +206,7 @@ export function listInstitutions(country?: string | null): (Institution & { prov
 function providerFor(id: string): OpenBankingProvider {
   const p = PROVIDERS[id];
   if (!p) throw unprocessable(`Open banking provider "${id}" is not connected`, 'provider_unavailable');
-  if (p.sandbox && config.isProduction && !config.isTest) throw unprocessable('The sandbox bank is not available in production', 'provider_unavailable');
+  if (p.sandbox && config.treatAsProduction && !config.isTest) throw unprocessable('The sandbox bank is not available in production', 'provider_unavailable');
   return p;
 }
 

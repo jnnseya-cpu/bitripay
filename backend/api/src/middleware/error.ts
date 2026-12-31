@@ -27,5 +27,5 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
   if (!config.isTest) console.error('[error]', err);
-  res.status(500).json({ error: { code: 'internal_error', bp: 'BP-9000', message: config.isProduction ? 'Something went wrong' : String(anyErr?.message ?? err) } });
+  res.status(500).json({ error: { code: 'internal_error', bp: 'BP-9000', message: config.treatAsProduction ? 'Something went wrong' : String(anyErr?.message ?? err) } });
 }

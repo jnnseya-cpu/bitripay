@@ -82,7 +82,8 @@ r.get('/health', requirePermission('reports'), (_req, res) => {
       node: process.version,
       // The version alone makes an administrator go and look up whether it is patched. The verdict saves them the trip.
       runtime: { ...nodeSupport(), engines: MIN_NODE },
-      environment: config.isProduction ? 'production' : config.isTest ? 'test' : 'development',
+      // Reports what the platform actually treats itself as, which is the thing an administrator needs to know.
+      environment: config.isProduction ? 'production' : config.treatAsProduction ? 'public (NODE_ENV not set to production)' : config.isTest ? 'test' : 'development',
     },
     memory: { rssBytes: mem.rss, heapUsedBytes: mem.heapUsed, heapTotalBytes: mem.heapTotal, externalBytes: mem.external },
     database: databaseHealth(),

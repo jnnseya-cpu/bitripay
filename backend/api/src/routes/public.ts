@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { validate, wrap } from '../lib/http';
 import { config } from '../config';
+import { buildInfo, exposeBuildPublicly } from '../lib/build';
 import { listCurrencies, getBaseCurrency } from '../services/currencies';
 import { currencyFlag } from '@bitripay/shared';
 import { getAppSettings, getFees, getLimits, getReferralSettings, getSetting } from '../services/settings';
@@ -133,4 +134,13 @@ publicRouter.post(
   }),
 );
 
-publicRouter.get('/health', (_req, res) => res.json({ ok: true, app: config.appName, time: new Date().toISOString() }));
+publicRouter.get('/health', (_req, res) =>
+  res.json({
+    ok: true,
+    app: config.appName,
+    time: new Date().toISOString(),
+    // Which build is answering. Without this, a deploy that silently did not happen is indistinguishable from one
+    // that did, and the only way to tell was a shell on the host.
+    ...(exposeBuildPublicly ? { version: buildInfo.short, commit: buildInfo.commit, builtAt: buildInfo.builtAt } : {}),
+  }),
+);

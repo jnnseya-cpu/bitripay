@@ -157,9 +157,10 @@ export function availableGateways(method: PaymentMethod, currency: string, count
     if (!g.methods.includes(method)) return false;
     if (g.currencies.length && !g.currencies.includes(currency)) return false;
     if (country && g.countries.length && !g.countries.includes(country.toUpperCase())) return false;
-    if (g.provider === 'sandbox' && config.isProduction && !g.config.allowInProduction) return false;
+    // A sandbox rail succeeds every payment it is given. Keeping it enabled because NODE_ENV was unset is free money.
+    if (g.provider === 'sandbox' && config.treatAsProduction && !g.config.allowInProduction) return false;
     // A sandbox-mode Bitcoin rail is a simulator too: never offered to real payers in production unless explicitly allowed.
-    if (g.provider === 'bitcoin' && config.isProduction && !g.config.allowInProduction && bitcoinMode(getGatewayCredentials(g.id)) === 'sandbox') return false;
+    if (g.provider === 'bitcoin' && config.treatAsProduction && !g.config.allowInProduction && bitcoinMode(getGatewayCredentials(g.id)) === 'sandbox') return false;
     // Compliance gate: live processor keys are never usable while the platform is in sandbox mode.
     if (g.mode === 'live' && getSetting<{ mode: string }>('compliance').mode !== 'live') return false;
     return true;

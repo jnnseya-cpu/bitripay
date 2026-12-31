@@ -67,7 +67,7 @@ function setSession(req: any, res: any, user: UserRow | null) {
       .run(value, user.id, now(), new Date(Date.now() + 12 * 3600_000).toISOString(), now(), String(req.headers['user-agent'] ?? '').slice(0, 200));
     getDb().prepare('DELETE FROM lite_sessions WHERE expires_at < ?').run(now());
   }
-  res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(value)}; Path=/lite; HttpOnly; SameSite=Lax${config.isProduction ? '; Secure' : ''}${user ? '; Max-Age=43200' : '; Max-Age=0'}`);
+  res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(value)}; Path=/lite; HttpOnly; SameSite=Lax${config.treatAsProduction ? '; Secure' : ''}${user ? '; Max-Age=43200' : '; Max-Age=0'}`);
 }
 const money = (minor: number, code: string) => {
   try {
